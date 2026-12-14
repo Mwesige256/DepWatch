@@ -42,6 +42,17 @@ curl -i http://127.0.0.1:5000/api/v1/health
 
 The database file is created at `instance/depwatch.db` relative to the directory you start from. The `instance/` directory is git-ignored.
 
+## Protecting the database file
+
+The database holds analysis history. Run DepWatch as a dedicated, unprivileged user and restrict the data directory:
+
+```bash
+mkdir -p instance && chmod 700 instance
+chmod 600 instance/depwatch.db* 2>/dev/null || true   # includes -wal and -shm files
+```
+
+SQLite creates the database with the process umask, and WAL mode adds `-wal` and `-shm` files next to it. The application does not change file modes. Keep the umask at `077` (or set the modes above) when running as a service.
+
 ## Configuration
 
 All settings come from environment variables. See [`.env.example`](.env.example).

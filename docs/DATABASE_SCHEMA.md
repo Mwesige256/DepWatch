@@ -4,7 +4,7 @@ Status: M0 creates no domain tables. The schema below is the planned design, wit
 
 ## 1. Conventions
 
-- **Engine:** SQLite 3.35 or newer (for `RETURNING` and `ALTER TABLE` behaviour the code depends on). Only SQLite is supported in this release.
+- **Engine:** SQLite only, through Python's bundled `sqlite3` module. No minimum SQLite version is enforced in M0. A version floor will be set in the first milestone that depends on a specific SQLite feature, and it will be enforced at startup.
 - **Connection settings,** applied to every connection by `depwatch/database.py`:
   - `PRAGMA foreign_keys = ON` (SQLite leaves this off by default).
   - `PRAGMA busy_timeout = 5000`.

@@ -104,7 +104,7 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 |---|---|---|---|
 | T-60 | Inconsistent state after crash mid-analysis | Status transitions in the database; interrupted analyses marked `failed` at startup; writes in transactions. | M6 |
 | T-61 | SQL injection | SQLAlchemy parameterized queries only; no string-built SQL. | M0 (policy); enforced by review |
-| T-62 | Database file readable by other local users | Created with default umask; documented requirement that the file and its directory are owned by the service user with mode 0600/0700. | M0 (documentation); M9 (container runs as non-root) |
+| T-62 | Database file readable by other local users | Operator guidance in README ("Protecting the database file"): run as a dedicated user, use a `0700` data directory, and keep the database and its `-wal`/`-shm` files `0600`. The application does not change file modes. | M0 (documentation); M9 (container runs as non-root) |
 
 ### 3.8 Operational
 

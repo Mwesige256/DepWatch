@@ -25,13 +25,18 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
 
     steps:
+      # Pull requests: check out the PR head ref by name (refs/pull/<n>/head), so the
+      # commit under review is tested. The synthetic merge commit is not fetched by
+      # SHA, which the runner could not do for this repository.
+      # Pushes: check out the pushed ref.
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
