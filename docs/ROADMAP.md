@@ -16,6 +16,9 @@ Each milestone ends with its tests passing when run, not merely written. A miles
 | 2026-12-14 | Flask, SQLAlchemy 2.x, and plain SQLite; no Flask-SQLAlchemy. |
 | 2026-12-14 | API paths are versioned under `/api/v1`. |
 | 2026-12-14 | Docker and Compose move from M0 to M9. M0 scope is the list in the project brief (scaffolding, factory, configuration, SQLite, health, tests, CI, README). |
+| 2026-12-14 | M1 analyses are synchronous. Persisted analyses, opaque UUIDv7 identifiers, and the analyzed commit SHA are in M1. `202 Accepted` is reserved for M6 asynchronous processing. Reuse of a completed analysis returns `200` with `reused: true`, not `409`. |
+| 2026-12-14 | M1 outbound limits: connect timeout 3 s, read timeout 10 s, at most 2 retries with backoff and jitter, 1 MiB metadata and 10 MiB tree size caps, at most 10 GitHub requests per analysis. Cache TTLs: repository metadata 5 min, tree 10 min. The cache holds at most 1,000 entries. |
+| 2026-12-14 | M1 manifest parsing is not in M1. It stays in M2, as this roadmap already states. |
 
 ## M0: Scaffolding — complete when the tests pass
 
@@ -38,8 +41,12 @@ Each milestone ends with its tests passing when run, not merely written. A miles
 - Outbound HTTP guard: fixed hosts, timeouts, size limits, no cross-host redirects (T-20 to T-22).
 - GitHub client for repository metadata and default-branch file tree, with token from environment only (T-30).
 - Cache layer for upstream responses with TTLs and ETags (T-23).
-- `repositories` and `cache_entries` tables; Alembic is deferred to M6.
-- **Acceptance:** recorded fixtures for the GitHub client; tests that reject SSRF attempts (hosts, schemes, credentials, redirects, IP literals, encoded characters).
+- `repositories`, `analyses` (M1 columns), and `cache_entries` tables; Alembic is deferred to M6.
+- Analysis endpoints: `POST /api/v1/analyses` and `GET /api/v1/analyses/{id}`, executed synchronously. Analysis data from later milestones (summary, scores, manifests) is returned as `null` with coverage marked `not_implemented`.
+- Truncated GitHub trees produce an `incomplete` analysis (T-15).
+- **Out of M1:** manifest and lockfile parsing (M2), registry lookups (M3), OSV (M4), scoring (M5), background worker and 202 responses (M6).
+- **Acceptance:** recorded fixtures for the GitHub client, sanitized from public responses; tests that reject SSRF attempts (hosts, schemes, credentials, redirects, IP literals, encoded characters); tests for timeouts, retry limits, response-size limits, the per-analysis request budget, truncated trees, and cache expiry and pruning; no code from the analyzed repository is executed.
+- **Specification:** `docs/API.md` section 3, `docs/DATABASE_SCHEMA.md`, and `docs/ARCHITECTURE.md` section 6.1 are the contract for M1.
 
 ## M2: Manifest and lockfile parsers
 

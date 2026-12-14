@@ -1,6 +1,6 @@
 # DepWatch Architecture
 
-Status: M0 implemented; later sections describe planned structure and are marked as such.
+Status: M0 implemented; M1 specified (sections 6 and 6.1) and not yet implemented. Later sections describe planned structure and are marked as such.
 
 ## 1. Purpose and constraints
 
@@ -63,7 +63,7 @@ Dependencies point downward only. A layer may import from the layers below it, n
 | `depwatch.models` | SQLAlchemy declarative base; domain models | Base in M0; domain models in M1 and M6 |
 | `depwatch.services` | Analysis orchestration, scoring, licensing, export | Planned M1 onward |
 | `depwatch.parsers` | Pure functions from manifest text to dependency records | Planned M2 |
-| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | Planned M1 to M4 |
+| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | GitHub in M1; npm and PyPI in M3; OSV in M4 |
 
 **Rules enforced by review:**
 
@@ -99,19 +99,33 @@ Example: `GET /api/v1/health`
 ## 6. Analysis pipeline (planned, M1 to M6)
 
 ```
-submit URL --> validate (strict github.com/{owner}/{repo})
-           --> fetch repo metadata (GitHub REST)
-           --> list default-branch tree (GitHub REST, no clone)
-           --> select manifests and lockfiles (see docs/MANIFESTS.md)
-           --> fetch file contents (size-capped, timed out)
-           --> parse declared specs and lockfile resolutions (pure)
-           --> resolve latest versions and release dates (npm, PyPI; cached)
-           --> query OSV in batches (cached; advisories normalized)
-           --> compute scores and license findings (pure, with explanations)
-           --> persist analysis (status transitions: queued, running, complete or failed)
+submit URL --> validate (strict github.com/{owner}/{repo})         M1
+           --> fetch repo metadata (GitHub REST, cached)            M1
+           --> resolve default-branch head commit (GitHub REST)     M1
+           --> reuse stored analysis for this commit, if any        M1
+           --> list default-branch tree at that commit (cached)     M1
+           --> select manifests and lockfiles (see docs/MANIFESTS.md)  M2
+           --> fetch file contents (size-capped, timed out)         M2
+           --> parse declared specs and lockfile resolutions (pure) M2
+           --> resolve latest versions and release dates (npm, PyPI; cached)  M3
+           --> query OSV in batches (cached; advisories normalized) M4
+           --> compute scores and license findings (pure, with explanations)  M5
+           --> persist analysis (complete or incomplete in M1; queued, running, complete, failed from M6)
 ```
 
-Analyses run in a background worker so that the API can return 202 immediately and clients can poll. In M6 the worker runs in a thread pool with a concurrency cap; no external task queue is introduced.
+In M1 the pipeline runs synchronously inside the request. The API returns once the analysis is stored. In M6 analyses run in a background worker, so that the API can return 202 immediately and clients can poll. The worker runs in a thread pool with a concurrency cap; no external task queue is introduced.
+
+### 6.1 M1 execution details
+
+These rules apply to the GitHub client and the outbound guard. The API contract is in `docs/API.md` section 3.1; storage is in `docs/DATABASE_SCHEMA.md`.
+
+- **Outbound guard (`depwatch.security`).** The only permitted host is `api.github.com`, set in code and not configurable. Connections use `http.client` with TLS certificate verification enabled. Redirects are never followed automatically. A single same-host redirect to `/repos/{owner}/{name}` is followed explicitly; any other redirect is an error. The guard enforces the connect timeout (3 s), read timeout (10 s), and streamed response size limits (1 MiB metadata, 10 MiB tree). A response that exceeds a limit is abandoned without reading further.
+- **Budget.** Each analysis may make at most 10 GitHub requests, counting retries and redirects. Transient failures are retried at most twice, with exponential backoff and full jitter starting at 0.5 s and capped at 4 s. Rate-limit responses are not retried.
+- **Credentials.** `DEPWATCH_GITHUB_TOKEN` is optional and is read only from the environment. It is sent only to `api.github.com`, never stored, never logged, and never included in cache entries or error messages.
+- **Caching.** Repository metadata is cached for 5 minutes, and the tree for 10 minutes, keyed by commit SHA. Expired entries with an ETag are revalidated with a conditional request. Error responses are never cached. Pruning follows `docs/DATABASE_SCHEMA.md` section 3.
+- **Reuse.** The analysis for a repository and commit is stored once. A later request for the same commit returns the stored analysis with `reused: true` and does not refetch the tree.
+- **Truncation.** When GitHub reports a truncated tree, the analysis is stored with status `incomplete` and says so in its coverage. It is never reported as `complete`.
+- **Failures.** Failures map to stable error codes (`docs/API.md` section 1.4). Upstream response bodies are not returned to clients and are not logged in full.
 
 ## 7. Version resolution
 

@@ -13,7 +13,7 @@ Status: living document. Each threat lists its mitigation and whether it is impl
 | Availability of the service | Self-hosted instances must stay up for their owners. |
 | Integrity of reports | A report that states something false (for example, "no advisories") can mislead a team into shipping a vulnerable release. |
 | The host running DepWatch | Compromise of the process must not grant access to other services on the network. |
-| Operator credentials (`DEPWATCH_GITHUB_TOKEN`, planned) | A leaked token allows API abuse under the operator's account. |
+| Operator credentials (`DEPWATCH_GITHUB_TOKEN`, optional from M1) | A leaked token allows API abuse under the operator's account. |
 | The SQLite database | Contains analysis history, which reveals which repositories an operator is interested in. |
 
 ## 2. Trust boundaries
@@ -41,12 +41,12 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 
 | ID | Threat | Mitigation | Status |
 |---|---|---|---|
-| T-01 | SSRF: user supplies a URL that makes the server fetch internal or metadata endpoints | Only `https://github.com/{owner}/{repo}` is accepted; the host is never taken from user input; outbound requests go only to a fixed allowlist of hosts; redirects to other hosts are refused. | M1 |
+| T-01 | SSRF: user supplies a URL that makes the server fetch internal or metadata endpoints | Only `https://github.com/{owner}/{repo}` is accepted (API section 3.1.1 lists the rules, including no user information, port, query, fragment, IP literal, or percent-encoding). The host is never taken from user input. Outbound requests go only to `api.github.com`, which is set in code. | M1 |
 | T-02 | Oversized request bodies exhaust memory | `MAX_CONTENT_LENGTH` (1 MiB default) enforced by Flask before handlers run. | M0 |
 | T-03 | Malformed JSON or unexpected types cause crashes or leak internals | Strict validation at the route boundary; errors returned as generic JSON; 500 responses never include exception text. | M0 (framework); M1 (per-route validation) |
 | T-04 | Error messages reveal stack traces, paths, or configuration | Catch-all handler logs server-side and returns a fixed message; configuration errors name the setting but not its value. | M0 |
 | T-05 | Request flooding | Per-IP rate limiting. | M6 |
-| T-06 | Path traversal through repository paths or export filenames | Repository and file paths are validated against strict patterns; export filenames are generated from validated fields only. | M1, M8 |
+| T-06 | Path traversal through repository paths or export filenames | Owner and repository names are validated against GitHub's documented rules, and `.` and `..` are rejected; percent-encoded path components are rejected; export filenames are generated from validated fields only. | M1, M8 |
 | T-07 | Spreadsheet formula injection through CSV exports | Cells starting with `=`, `+`, `-`, or `@` are prefixed with `'`. | M8 |
 
 ### 3.2 Analysis of untrusted repository content
@@ -58,22 +58,23 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 | T-12 | Malicious or misleading package metadata (names that look like popular packages, prompt-like text in descriptions) | Names are displayed as text, never interpreted; metadata is not used to alter scores beyond documented rules. | M3 |
 | T-13 | Lockfile and manifest contents that claim false versions to hide vulnerabilities | Resolved versions come from the lockfile as written; the report states the source of each version; the report never claims a version is current or safe without evidence. | M2, M4 |
 | T-14 | Repository contents designed to produce misleading "clean" results | "No advisories found" is reported with coverage details and never as "secure"; unsupported or unparsed files are listed in the report. | M4 |
+| T-15 | Truncated or partial upstream data presented as a complete analysis | A GitHub tree reported as truncated produces an analysis with status `incomplete` and a coverage note listing what is missing. Partial data is never reported as `complete`, clean, or current. | M1 |
 
 ### 3.3 Outbound requests
 
 | ID | Threat | Mitigation | Status |
 |---|---|---|---|
-| T-20 | Server hangs on slow upstreams and exhausts workers | Connect and read timeouts on every outbound request; bounded retries with backoff. | M1 |
-| T-21 | Upstream responses are unbounded in size | Response bodies are read with a maximum size; larger responses are rejected. | M1 |
-| T-22 | Upstream TLS downgraded or redirected to a malicious host | HTTPS only; certificate verification enabled (never disabled); no cross-host redirects. | M1 |
-| T-23 | Exhausting the GitHub rate limit from one analysis | Cache responses by namespaced key with TTLs; conditional requests with ETags; a per-process request budget. | M1 |
+| T-20 | Server hangs on slow upstreams and exhausts workers | Connect timeout 3 s and read timeout 10 s on every outbound request; at most 2 retries for transient failures, with exponential backoff and full jitter (0.5 s base, 4 s cap). | M1 |
+| T-21 | Upstream responses are unbounded in size | Response bodies are read as a stream with a limit: 1 MiB for metadata and 10 MiB for trees. A response over its limit is abandoned, and the analysis fails with `github_response_too_large`. | M1 |
+| T-22 | Upstream TLS downgraded or redirected to a malicious host | HTTPS only; certificate verification enabled (never disabled). Automatic redirects are disabled. One same-host redirect to `/repos/{owner}/{name}` is followed explicitly; any other redirect fails. Credentials are sent only to `api.github.com`. | M1 |
+| T-23 | Exhausting the GitHub rate limit from one analysis | At most 10 GitHub requests per analysis, including retries and redirects. Cache with TTLs (metadata 5 min, tree 10 min) and ETag revalidation. Error responses are never cached. Rate-limit responses are not retried. | M1 |
 | T-24 | Upstream data injected into HTML | The frontend inserts all server data with `textContent`; the API returns data, not markup. | M7 |
 
 ### 3.4 Secrets and credentials
 
 | ID | Threat | Mitigation | Status |
 |---|---|---|---|
-| T-30 | GitHub token leaked through logs, responses, or exports | Token read only from the environment; never logged; never included in responses, cache entries, or exports; redacted from any error message that includes request headers. | M1 |
+| T-30 | GitHub token leaked through logs, responses, or exports | `DEPWATCH_GITHUB_TOKEN` (optional) is read only from the environment; it is sent only to `api.github.com`; never logged; never included in responses, cache entries, exports, or error messages. Configuration errors name the setting but never its value (T-32). | M1 |
 | T-31 | Secrets committed to the repository | `.gitignore` excludes `.env`; `.env.example` contains placeholders only; CI runs a secret scan (M9). | M0 (`.gitignore`); M9 (secret scan) |
 | T-32 | Configuration values echoed in error messages | `ConfigError` names settings but never values; database URL errors suppress the chained exception. | M0 |
 | T-33 | Dependency supply chain: compromised packages in DepWatch's own dependencies | Minimal dependency set (Flask, SQLAlchemy); version ranges with upper bounds; `uv.lock` pins every resolved version with file hashes and CI installs with `--locked`; actions pinned to commit SHAs (docs/CI.md). Dependabot and a dependency audit job are planned for M9. | M0 (lock, pins); M9 (automation) |
@@ -120,6 +121,8 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 - **R-2: OSV coverage is incomplete.** A clean advisory result means only that OSV had no matching record. The report says so.
 - **R-3: Single-process deployment.** A large analysis can slow other requests. Concurrency limits mitigate this; horizontal scaling is out of scope.
 - **R-4: Development server.** The Werkzeug development server is not hardened for internet exposure. Production deployment must use a WSGI server (planned in the Docker image, M9).
+- **R-5: Cache size is bounded by row count, not bytes (M1).** The cache holds at most 1,000 entries, but tree payloads can be large. A byte budget is not defined yet and needs a decision before large-scale use.
+- **R-6: Synchronous analysis (M1).** Each analysis holds a request thread while it makes up to 10 upstream requests. A single request with its retries can take up to about 39 seconds (3 attempts, each with a 3 s connect and 10 s read timeout, plus backoff), so one analysis can take several minutes in the worst case. This is acceptable for a single-process deployment and is removed by the M6 worker.
 
 ## 5. Review schedule
 
