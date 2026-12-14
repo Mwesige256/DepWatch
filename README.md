@@ -19,9 +19,18 @@ Do not run this build as a public service yet.
 
 ## Installation
 
+Reproducible install with the locked dependency set (recommended; uses [uv](https://docs.astral.sh/uv/)):
+
 ```bash
 git clone https://github.com/<your-account>/depwatch.git
 cd depwatch
+uv sync --locked --extra dev
+uv run --locked flask --app "depwatch.app:create_app" run --port 5000
+```
+
+Plain pip (resolves current versions, not the locked set):
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
@@ -69,12 +78,14 @@ Invalid values stop the application at startup with a message naming the setting
 ## Tests and linting
 
 ```bash
-pytest
-ruff check .
-ruff format --check .
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 ```
 
-Continuous integration runs the same checks on Python 3.11, 3.12, and 3.13 (see `.github/workflows/ci.yml`).
+With pip-installed dependencies, run the same commands without `uv run --locked`.
+
+Continuous integration runs the same checks on Python 3.11, 3.12, and 3.13, and validates the merge result of each pull request (see `.github/workflows/ci.yml` and [docs/CI.md](docs/CI.md)).
 
 ## Documentation
 
@@ -83,6 +94,7 @@ Continuous integration runs the same checks on Python 3.11, 3.12, and 3.13 (see 
 - [API specification](docs/API.md)
 - [Supported manifests and lockfiles](docs/MANIFESTS.md)
 - [Threat model](docs/THREAT_MODEL.md)
+- [Continuous integration](docs/CI.md)
 - [Implementation roadmap](docs/ROADMAP.md)
 
 ## License

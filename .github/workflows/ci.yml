@@ -1,5 +1,9 @@
 # Copyright 2026 The DepWatch Authors
 # SPDX-License-Identifier: Apache-2.0
+#
+# Every third-party action is pinned to a full commit SHA. The "Action pinning"
+# job fails if any `uses:` line is not pinned. Dependencies come from uv.lock.
+# See docs/CI.md for the checkout and merge-validation strategy.
 name: CI
 
 on:
@@ -15,6 +19,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pinning:
+    name: Action pinning
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail on any action not pinned to a full commit SHA
+        run: |
+          unpinned=$(grep -nE '^[[:space:]-]*uses:' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
+          if [ -n "$unpinned" ]; then
+            echo "Unpinned action references:" >&2
+            echo "$unpinned" >&2
+            exit 1
+          fi
+          echo "All action references are pinned to full commit SHAs."
+
   test:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -24,33 +48,51 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
 
+    env:
+      UV_PYTHON_DOWNLOADS: never
+      UV_VERSION: "0.13.15"
+
     steps:
-      # Pull requests: check out the PR head ref by name (refs/pull/<n>/head), so the
-      # commit under review is tested. The synthetic merge commit is not fetched by
-      # SHA, which the runner could not do for this repository.
+      # Pull requests: check out the PR head ref by name (refs/pull/<n>/head). Full
+      # history is fetched so that the base branch can be merged locally below.
       # Pushes: check out the pushed ref.
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
+
+      # Pull requests only: validate the merge result, not just the head commit.
+      # The base branch is fetched by name and merged locally, so no commit is ever
+      # fetched by SHA. A conflict fails this step.
+      - name: Merge base branch into PR head (pull requests)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          git -c user.name="DepWatch CI" -c user.email="ci@depwatch.invalid" \
+            merge --no-edit "origin/${BASE_REF}"
+          echo "Testing merge of ${BASE_REF} into PR head: $(git rev-parse --short HEAD)"
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
 
-      - name: Install DepWatch with development dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Install locked dependencies
+        run: uv sync --locked --extra dev --python ${{ matrix.python-version }}
 
       - name: Lint
         run: |
-          ruff check .
-          ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
 
       - name: Test
-        run: pytest
+        run: uv run --locked pytest

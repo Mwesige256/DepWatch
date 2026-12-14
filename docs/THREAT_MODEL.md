@@ -76,7 +76,7 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 | T-30 | GitHub token leaked through logs, responses, or exports | Token read only from the environment; never logged; never included in responses, cache entries, or exports; redacted from any error message that includes request headers. | M1 |
 | T-31 | Secrets committed to the repository | `.gitignore` excludes `.env`; `.env.example` contains placeholders only; CI runs a secret scan (M9). | M0 (`.gitignore`); M9 (secret scan) |
 | T-32 | Configuration values echoed in error messages | `ConfigError` names settings but never values; database URL errors suppress the chained exception. | M0 |
-| T-33 | Dependency supply chain: compromised packages in DepWatch's own dependencies | Minimal dependency set (Flask, SQLAlchemy); version ranges with upper bounds; Dependabot (M9); a dependency audit job (M9). | M0 (minimal set); M9 (automation) |
+| T-33 | Dependency supply chain: compromised packages in DepWatch's own dependencies | Minimal dependency set (Flask, SQLAlchemy); version ranges with upper bounds; `uv.lock` pins every resolved version with file hashes and CI installs with `--locked`; actions pinned to commit SHAs (docs/CI.md). Dependabot and a dependency audit job are planned for M9. | M0 (lock, pins); M9 (automation) |
 
 ### 3.5 Web application hardening
 
