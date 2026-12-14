@@ -1,0 +1,47 @@
+# Copyright 2026 The DepWatch Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Flask application factory."""
+
+from __future__ import annotations
+
+import logging
+
+from flask import Flask
+
+from depwatch.api import register_routes
+from depwatch.api.errors import register_error_handlers
+from depwatch.config import Config
+from depwatch.database import DATABASE_EXTENSION, Database
+from depwatch.security.headers import register_security_headers
+
+# Key under which the validated Config is stored in ``app.extensions``.
+CONFIG_EXTENSION = "depwatch.config"
+
+_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def create_app(config: Config | None = None) -> Flask:
+    """Create and configure a DepWatch application.
+
+    Pass an explicit ``config`` in tests. When omitted, settings are read from
+    ``DEPWATCH_*`` environment variables.
+    """
+    settings = config if config is not None else Config.from_env()
+    _configure_logging(settings.log_level)
+
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = settings.max_content_length
+    app.extensions[CONFIG_EXTENSION] = settings
+    app.extensions[DATABASE_EXTENSION] = Database(settings.database_url)
+
+    register_error_handlers(app)
+    register_security_headers(app, production=settings.env == "production")
+    register_routes(app)
+    return app
+
+
+def _configure_logging(level: str) -> None:
+    logging.basicConfig(level=level, format=_LOG_FORMAT)
+    # basicConfig is a no-op when the root logger already has handlers, so set the
+    # DepWatch logger explicitly to make the configured level take effect.
+    logging.getLogger("depwatch").setLevel(level)
