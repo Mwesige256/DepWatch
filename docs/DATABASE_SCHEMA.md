@@ -29,7 +29,7 @@ cache_entries (independent key-value store with expiry)
 
 ### `repositories` (M1)
 
-One row per GitHub repository. Updated when a new analysis of the repository refreshes its metadata.
+One row per GitHub repository. Written only by a successful request: when a new analysis is stored, or when a request reuses a stored analysis (which refreshes the row, for example after a rename). A request that fails upstream writes no repository row.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -173,6 +173,11 @@ Response cache for upstream calls. Stores only normalized payloads, never raw he
 | Repository tree | `github:tree:{commit_sha}` | 10 minutes | `truncated` flag and entries as `{path, type, size, sha}`. Keyed by commit SHA, so content is immutable for its key. |
 
 The head-commit lookup is not cached. Reuse decisions depend on the current commit.
+
+**Known limits of the cache (M1).**
+
+- A normalized payload over 8 MiB is not stored. The request still succeeds, and the next request fetches upstream again. This can happen for very large trees.
+- Metadata is cached by the name the request used. After a rename, a request under the old name can return cached metadata for up to 5 minutes. The stored analysis is keyed by GitHub's repository ID, so it is not affected.
 
 **Expiry and pruning.**
 

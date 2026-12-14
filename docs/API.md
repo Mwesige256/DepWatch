@@ -148,7 +148,11 @@ Validation runs before any network request. A URL is rejected with `400 invalid_
 | Tree response size | 10 MiB |
 | GitHub requests per analysis | 10, including retries and redirects |
 
-GitHub responses are not followed automatically across redirects. One redirect is followed only if it points to `https://api.github.com/repos/{owner}/{name}` (the repository was renamed). Any other redirect returns `502 github_unsupported_response`. Credentials are sent only to `api.github.com`.
+GitHub responses are not followed automatically across redirects. The approved design follows one redirect to `https://api.github.com/repos/{owner}/{name}` (the repository was renamed). **M1 implementation status:** that redirect is not followed yet. No real rename response has been validated, so every 3xx returns `502 github_unsupported_response` until one is recorded and reviewed. Credentials are sent only to `api.github.com`.
+
+**Response size, commit lookup.** The head-commit response is limited to 1 MiB. This limit was not in the approved table above and is listed here for review.
+
+**Length rule.** A `repo_url` longer than 200 characters returns `400 invalid_repo_url`, the same code as other URL validation failures.
 
 GitHub's `429` responses, and `403` responses that indicate a rate limit, return `503 github_rate_limited` without retry in M1.
 

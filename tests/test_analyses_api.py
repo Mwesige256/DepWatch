@@ -508,3 +508,61 @@ def test_json_bodies_round_trip_as_utf8(api: FlaskClient) -> None:
     response = _post(api)
     assert response.mimetype == "application/json"
     json.loads(response.data.decode("utf-8"))
+
+
+# --- Review regressions (PR #8) ----------------------------------------------------
+
+
+def test_failure_after_metadata_leaves_no_repository_record(
+    api: FlaskClient, app: Flask, upstream: Upstream
+) -> None:
+    # Metadata and the head commit succeed; the tree lookup then fails. A failed
+    # request must not leave a repository row behind (docs/API.md section 3.1.2).
+    upstream.overrides["tree"] = json_response(401, {"message": "Bad credentials"})
+    response = _post(api)
+    assert response.status_code == 502
+    assert response.get_json()["error"]["code"] == "github_credentials_invalid"
+    assert _rows(app, Repository) == 0
+    assert _rows(app, Analysis) == 0
+
+
+def test_failure_at_commit_lookup_leaves_no_repository_record(
+    api: FlaskClient, app: Flask, upstream: Upstream
+) -> None:
+    upstream.overrides["commit"] = json_response(
+        403, {"message": "Resource not accessible by integration"}
+    )
+    response = _post(api)
+    assert response.status_code == 502
+    assert response.get_json()["error"]["code"] == "github_access_restricted"
+    assert _rows(app, Repository) == 0
+
+
+def test_concurrent_first_insert_of_the_repository_returns_the_stored_analysis(
+    api: FlaskClient, app: Flask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from depwatch.services import analysis as analysis_module
+
+    first = _post(api).get_json()
+
+    # Skip the early reuse check, and make the first repository lookup inside the
+    # persistence transaction miss the row. The insert then violates the repository
+    # unique constraints. That must be retried, not surfaced as a 500.
+    monkeypatch.setattr(AnalysisService, "_find_reusable", lambda self, metadata, sha: None)
+    original = analysis_module._find_repository
+    calls = {"count": 0}
+
+    def hide_first_lookup(session, metadata):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return None
+        return original(session, metadata)
+
+    monkeypatch.setattr(analysis_module, "_find_repository", hide_first_lookup)
+    response = _post(api)
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["id"] == first["id"]
+    assert body["reused"] is True
+    assert _rows(app, Repository) == 1
+    assert _rows(app, Analysis) == 1

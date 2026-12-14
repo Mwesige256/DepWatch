@@ -82,11 +82,25 @@ class AnalysisService:
     def _find_reusable(
         self, metadata: RepositoryMetadata, commit_sha: str
     ) -> dict[str, Any] | None:
+        # The lookup is read-only: a request that fails later must leave no record behind.
         with self._database.session() as session:
-            repository = _upsert_repository(session, metadata, self._clock())
-            session.commit()
+            repository = _find_repository(session, metadata)
+            if repository is None:
+                return None
             existing = self._find_analysis(session, repository.id, commit_sha)
-            return None if existing is None else _view(existing)
+            if existing is None:
+                return None
+            view = _view(existing)
+
+        # A successful reuse refreshes the repository row (for example after a rename).
+        # Best-effort: a concurrent insert of the same row is not a failure for a reuse.
+        try:
+            with self._database.session() as session:
+                _upsert_repository(session, metadata, self._clock())
+                session.commit()
+        except IntegrityError:
+            pass
+        return view
 
     def _persist(
         self, metadata: RepositoryMetadata, commit_sha: str, tree: TreeListing
@@ -94,38 +108,37 @@ class AnalysisService:
         """Store the analysis in one transaction, or return the stored one if it already exists."""
         for _attempt in range(MAX_PERSIST_ATTEMPTS):
             now = self._clock()
-            with self._database.session() as session:
-                repository = _upsert_repository(session, metadata, now)
-                existing = self._find_analysis(session, repository.id, commit_sha)
-                if existing is not None:
-                    session.commit()
-                    return _view(existing), True
+            try:
+                with self._database.session() as session:
+                    repository = _upsert_repository(session, metadata, now)
+                    existing = self._find_analysis(session, repository.id, commit_sha)
+                    if existing is not None:
+                        session.commit()
+                        return _view(existing), True
 
-                stamp = format_timestamp(now)
-                truncated = tree.truncated
-                analysis = Analysis(
-                    id=new_analysis_id(),
-                    repository_id=repository.id,
-                    status="incomplete" if truncated else "complete",
-                    commit_sha=commit_sha,
-                    repository_json=json.dumps(
-                        _repository_snapshot(metadata), sort_keys=True, separators=(",", ":")
-                    ),
-                    coverage_json=json.dumps(
-                        _coverage(truncated), sort_keys=True, separators=(",", ":")
-                    ),
-                    created_at=stamp,
-                    finished_at=stamp,
-                )
-                session.add(analysis)
-                try:
+                    stamp = format_timestamp(now)
+                    truncated = tree.truncated
+                    analysis = Analysis(
+                        id=new_analysis_id(),
+                        repository_id=repository.id,
+                        status="incomplete" if truncated else "complete",
+                        commit_sha=commit_sha,
+                        repository_json=json.dumps(
+                            _repository_snapshot(metadata), sort_keys=True, separators=(",", ":")
+                        ),
+                        coverage_json=json.dumps(
+                            _coverage(truncated), sort_keys=True, separators=(",", ":")
+                        ),
+                        created_at=stamp,
+                        finished_at=stamp,
+                    )
+                    session.add(analysis)
                     session.commit()
-                except IntegrityError:
-                    # A concurrent request stored the same commit first. Loop: the next
-                    # attempt finds that analysis and returns it as reused.
-                    session.rollback()
-                    continue
-                return _view(analysis), False
+                    return _view(analysis), False
+            except IntegrityError:
+                # A concurrent request inserted the repository or the same commit first.
+                # Retry: the next attempt finds both and returns the stored analysis.
+                continue
         raise RuntimeError("analysis persistence did not converge")
 
     def _find_analysis(
@@ -140,11 +153,11 @@ class AnalysisService:
         )
 
 
-def _upsert_repository(session: Session, metadata: RepositoryMetadata, now: datetime) -> Repository:
-    """Find or create the repository row, keyed by GitHub's numeric ID first.
+def _find_repository(session: Session, metadata: RepositoryMetadata) -> Repository | None:
+    """Read-only lookup, keyed by GitHub's numeric ID first.
 
-    Keying by ID means a rename updates the existing row instead of creating a second
-    one. A name held by a different repository ID is a conflict, not an overwrite.
+    Keying by ID means a rename finds the existing row instead of a second one. A name
+    held by a different repository ID is a conflict, not an overwrite.
     """
     by_id = session.scalar(
         select(Repository).where(Repository.github_repo_id == metadata.github_repo_id)
@@ -155,14 +168,20 @@ def _upsert_repository(session: Session, metadata: RepositoryMetadata, now: date
         )
     )
     if by_id is not None:
-        row = by_id
-        if by_name is not None and by_name.id != row.id:
+        if by_name is not None and by_name.id != by_id.id:
             raise _identity_conflict()
-    elif by_name is not None:
+        return by_id
+    if by_name is not None:
         if by_name.github_repo_id is not None and by_name.github_repo_id != metadata.github_repo_id:
             raise _identity_conflict()
-        row = by_name
-    else:
+        return by_name
+    return None
+
+
+def _upsert_repository(session: Session, metadata: RepositoryMetadata, now: datetime) -> Repository:
+    """Create or update the repository row. Called only inside the persistence transaction."""
+    row = _find_repository(session, metadata)
+    if row is None:
         row = Repository(owner=metadata.owner, name=metadata.name, html_url=metadata.html_url)
         session.add(row)
 

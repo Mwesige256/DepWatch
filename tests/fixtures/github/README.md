@@ -4,7 +4,7 @@ Two kinds of fixture live here. Their status is stated per file, and tests must 
 
 ## `captured/` (recorded)
 
-Real responses from `api.github.com`, recorded with `gh api` for the public repository `Mwesige256/DepWatch`:
+Real responses from `api.github.com`, recorded with `gh api` for the public repository `Mwesige256/DepWatch`. Sanitized: the commit author and committer email addresses were replaced with `author@example.invalid`. Nothing else was changed, and the commit SHA is untouched:
 
 - `repo_depwatch.json`: `GET /repos/Mwesige256/DepWatch`.
 - `commit_depwatch_head.json`: `GET /repos/Mwesige256/DepWatch/commits/main`.

@@ -123,6 +123,8 @@ Status key: **M0** implemented now; **Mx** planned for milestone x; **Accepted**
 - **R-4: Development server.** The Werkzeug development server is not hardened for internet exposure. Production deployment must use a WSGI server (planned in the Docker image, M9).
 - **R-5: Cache byte limits are provisional (M1).** The cache holds at most 1,000 entries and 128 MiB in total. A single entry over 8 MiB is not stored. These values are provisional and need review against real tree sizes.
 - **R-6: Synchronous analysis (M1).** Each analysis holds a request thread while it makes up to 10 upstream requests. A single request with its retries can take up to about 39 seconds (3 attempts, each with a 3 s connect and 10 s read timeout, plus backoff), so one analysis can take several minutes in the worst case. This is acceptable for a single-process deployment and is removed by the M6 worker.
+- **R-7: Redirects not followed (M1).** A renamed repository returns `502 github_unsupported_response` until a real rename response is recorded and reviewed (API section 3.1.2). This is a documented deviation from the approved design, pending human acceptance.
+- **R-8: Operator proxies are ignored (M1).** The outbound client uses `http.client` directly and does not read `HTTPS_PROXY`. Operators behind an egress proxy cannot use DepWatch's GitHub integration until proxy support is added. Not verified against a real proxy.
 
 ## 5. Review schedule
 
