@@ -112,4 +112,21 @@ pip users can still run `pip install -e ".[dev]"`, which resolves unpinned versi
 
 ## 6. Verification status
 
-See the M0 pre-merge report for the results of each run. Items not yet exercised by CI are listed in `docs/ROADMAP.md`.
+Verified by running the workflow on GitHub:
+
+- Pull-request runs check out the PR head by name and pass on Python 3.11, 3.12, and 3.13 (PR #1).
+- A pull request whose base has diverged from the head produced a real merge commit (`Merge made by the 'ort' strategy`), and lint, format, and all 34 tests passed on the merged tree.
+- Push-triggered runs pass on a passing commit and fail on a commit with a lint violation (throwaway branch, the same job definitions as `main`, with only the trigger branch name changed).
+- The `Action pinning` job passes, and it fails when given an unpinned reference (tested locally).
+- The locked install (`uv sync --locked`) matched `uv.lock` on every run.
+
+Verified locally only:
+
+- The merge step's failure on a conflict: run under `bash -e` against a conflicting history, it exits with status 1.
+
+Not verified:
+
+- **Conflicting pull requests get no CI run.** GitHub does not start `pull_request` workflows for PRs with conflicts (the test PR was reported `dirty` with no run). Conflicts are visible in the PR, and the merge step would fail if a run started, but CI does not gate them. Branch protection that requires the CI checks will block such PRs.
+- **The `push` trigger on `main`** has not run: `main` is unchanged, and it will first run after merge.
+- **Lock with pip:** `pip install -e ".[dev]"` is not tested against the lock; it resolves current versions.
+- **Dependency upgrades:** the lock-update procedure is documented but was not exercised.
