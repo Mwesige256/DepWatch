@@ -1,16 +1,17 @@
 # DepWatch Database Schema
 
-Status: M0 creates no domain tables. The schema below is the planned design, with the milestone that introduces each table.
+Status: M1 adds `repositories`, `analyses` (M1 columns only), and `cache_entries`. Other tables are planned, with the milestone that introduces each.
 
 ## 1. Conventions
 
-- **Engine:** SQLite only, through Python's bundled `sqlite3` module. No minimum SQLite version is enforced in M0. A version floor will be set in the first milestone that depends on a specific SQLite feature, and it will be enforced at startup.
+- **Engine:** SQLite only, through Python's bundled `sqlite3` module. No minimum SQLite version is enforced in M0. A version floor will be set in the first milestone that depends on a specific SQLite feature, and it will be enforced at startup. M1 uses partial unique indexes, which require SQLite 3.8.0 or later; the floor is set when M1 is implemented.
 - **Connection settings,** applied to every connection by `depwatch/database.py`:
   - `PRAGMA foreign_keys = ON` (SQLite leaves this off by default).
   - `PRAGMA busy_timeout = 5000`.
   - `PRAGMA journal_mode = WAL` for file databases, so readers are not blocked by a writer.
-- **Keys:** integer primary keys named `id`. Foreign keys are named `<table singular>_id`.
+- **Keys:** integer primary keys named `id`, except `analyses.id`, which is a TEXT UUIDv7 (canonical lowercase form) so that identifiers are opaque to clients. Foreign keys are named `<table singular>_id`.
 - **Timestamps:** stored as ISO 8601 UTC text, e.g. `2026-12-14T04:21:38Z`.
+- **Commit identifiers:** `commit_sha` is stored as lowercase hexadecimal text, 40 characters for SHA-1 repositories or 64 for SHA-256 repositories. Its length is validated on write.
 - **Structured data:** stored as JSON text in columns suffixed `_json`. Queries never depend on fields inside these columns.
 - **Migrations:** Alembic, introduced in M6 when the first domain tables are added. Before M6, the schema is created by the application and changes are made only by replacing the database.
 
@@ -24,11 +25,11 @@ repositories 1 --- * analyses 1 --- * manifests 1 --- * dependencies 1 --- * adv
 cache_entries (independent key-value store with expiry)
 ```
 
-## 3. Tables (planned)
+## 3. Tables
 
 ### `repositories` (M1)
 
-One row per GitHub repository, updated on each analysis.
+One row per GitHub repository. Updated when a new analysis of the repository refreshes its metadata.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -36,39 +37,51 @@ One row per GitHub repository, updated on each analysis.
 | `github_repo_id` | INTEGER | yes | GitHub's stable numeric ID; survives renames |
 | `owner` | TEXT | no | Canonical casing from GitHub |
 | `name` | TEXT | no | Canonical casing from GitHub |
-| `html_url` | TEXT | no | `https://github.com/{owner}/{name}` |
+| `html_url` | TEXT | no | `https://github.com/{owner}/{name}` using canonical casing |
 | `default_branch` | TEXT | yes | |
-| `description` | TEXT | yes | Truncated to 500 characters |
+| `description` | TEXT | yes | Truncated to 500 characters. Stored as text only; never interpreted. |
 | `stars` | INTEGER | yes | |
 | `archived` | BOOLEAN | no | Default 0 |
 | `last_pushed_at` | TEXT | yes | |
 | `metadata_fetched_at` | TEXT | no | |
 
-Constraints: `UNIQUE(owner COLLATE NOCASE, name COLLATE NOCASE)`; index on `github_repo_id`.
+Constraints:
 
-### `analyses` (M1, extended M6)
+- `UNIQUE(owner COLLATE NOCASE, name COLLATE NOCASE)`.
+- Partial unique index on `github_repo_id` `WHERE github_repo_id IS NOT NULL`.
 
-One row per analysis request.
+**Rename handling.** When GitHub returns a `github_repo_id` that already exists under another name, the existing row is updated with the new owner, name, and URL. A new row is not created.
 
-| Column | Type | Null | Notes |
-|---|---|---|---|
-| `id` | INTEGER PK | no | Exposed in the API as a string-safe identifier |
-| `repository_id` | INTEGER FK → repositories.id | no | `ON DELETE CASCADE` |
-| `status` | TEXT | no | `queued`, `running`, `complete`, `failed` |
-| `created_at` | TEXT | no | |
-| `started_at` | TEXT | yes | |
-| `finished_at` | TEXT | yes | |
-| `error_code` | TEXT | yes | Stable code, e.g. `repo_not_found`; never a stack trace |
-| `error_message` | TEXT | yes | Safe, user-facing text |
-| `health_score` | INTEGER | yes | 0 to 100; null until complete |
-| `security_score` | INTEGER | yes | 0 to 100 |
-| `license_score` | INTEGER | yes | 0 to 100 |
-| `score_explanation_json` | TEXT | yes | Weights, inputs, and each term's contribution |
-| `coverage_json` | TEXT | yes | Which data sources succeeded, failed, or were skipped, and why |
+### `analyses` (M1 columns; others added in M5 and M6)
 
-Indexes: `(repository_id, created_at DESC)` for history; `(status)` for the worker.
+One row per completed analysis. Columns marked M5 or M6 are created with the table in M1 and stay null until those milestones.
 
-Check constraint: `status IN ('queued', 'running', 'complete', 'failed')`.
+| Column | Type | Null | Milestone | Notes |
+|---|---|---|---|---|
+| `id` | TEXT PK | no | M1 | UUIDv7, canonical lowercase. Opaque to clients. |
+| `repository_id` | INTEGER FK → repositories.id | no | M1 | `ON DELETE CASCADE` |
+| `status` | TEXT | no | M1 | M1 stores `complete` or `incomplete`. `queued`, `running`, and `failed` are used from M6. |
+| `commit_sha` | TEXT | no | M1 | Head commit of the default branch that was analyzed |
+| `coverage_json` | TEXT | no | M1 | Per-source coverage statuses and notes (API section 3.1.3) |
+| `created_at` | TEXT | no | M1 | |
+| `finished_at` | TEXT | no | M1 | Set when the row is written. In M1 rows are written only when finished. |
+| `started_at` | TEXT | yes | M6 | |
+| `error_code` | TEXT | yes | M6 | Stable code; never a stack trace |
+| `error_message` | TEXT | yes | M6 | Safe, user-facing text |
+| `health_score` | INTEGER | yes | M5 | 0 to 100; null until scored |
+| `security_score` | INTEGER | yes | M5 | 0 to 100 |
+| `license_score` | INTEGER | yes | M5 | 0 to 100 |
+| `score_explanation_json` | TEXT | yes | M5 | Weights, inputs, and each term's contribution |
+
+Constraints:
+
+- `CHECK (status IN ('queued', 'running', 'complete', 'incomplete', 'failed'))`.
+- `CHECK (length(commit_sha) IN (40, 64))`.
+- Partial unique index `UNIQUE(repository_id, commit_sha) WHERE status IN ('complete', 'incomplete')`. This makes reuse of a stored analysis for the same commit correct under concurrent requests.
+
+Indexes: `(repository_id, created_at DESC)` for history (M6); `(status)` for the worker (M6).
+
+**Failed analyses in M1.** A request that fails before a row is written creates no `analyses` row. The error is returned to the caller only. Failed rows and their 7-day retention start in M6, when the worker needs to record status transitions.
 
 ### `manifests` (M2)
 
@@ -77,7 +90,7 @@ One row per manifest or lockfile found in an analysis.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | INTEGER PK | no | |
-| `analysis_id` | INTEGER FK → analyses.id | no | `ON DELETE CASCADE` |
+| `analysis_id` | TEXT FK → analyses.id | no | `ON DELETE CASCADE` |
 | `path` | TEXT | no | Repository-relative path, e.g. `frontend/package.json` |
 | `kind` | TEXT | no | `manifest` or `lockfile` |
 | `ecosystem` | TEXT | yes | `npm` or `pypi`; null when unsupported |
@@ -96,7 +109,7 @@ One row per dependency per manifest.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | INTEGER PK | no | |
-| `analysis_id` | INTEGER FK → analyses.id | no | Denormalized for fast listing |
+| `analysis_id` | TEXT FK → analyses.id | no | Denormalized for fast listing |
 | `manifest_id` | INTEGER FK → manifests.id | no | `ON DELETE CASCADE` |
 | `name` | TEXT | no | Normalized name (PyPI names lowercased with `-`; npm names as published) |
 | `ecosystem` | TEXT | no | `npm` or `pypi` |
@@ -140,17 +153,34 @@ Constraint: `UNIQUE(dependency_id, osv_id)`.
 
 ### `cache_entries` (M1)
 
-Generic response cache for upstream calls.
+Response cache for upstream calls. Stores only normalized payloads, never raw headers, tokens, or full response bodies.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
-| `cache_key` | TEXT PK | no | Namespaced, e.g. `github:repo:owner/name`, `npm:pkg:lodash` |
-| `payload_json` | TEXT | no | Normalized response body; never raw headers or tokens |
-| `etag` | TEXT | yes | For conditional requests |
-| `fetched_at` | TEXT | no | |
-| `expires_at` | TEXT | no | |
+| `cache_key` | TEXT PK | no | Namespaced key (see below) |
+| `payload_json` | TEXT | no | Normalized response body (see below) |
+| `etag` | TEXT | yes | `ETag` header value, for conditional requests |
+| `fetched_at` | TEXT | no | When the upstream response was received |
+| `expires_at` | TEXT | no | `fetched_at` plus the TTL for the namespace |
 
-Index: `(expires_at)` for pruning. Rows are pruned on write when more than 1,000 rows exist for the same namespace.
+**Keys and TTLs (M1):**
+
+| Namespace | Key format | TTL | Payload |
+|---|---|---|---|
+| Repository metadata | `github:repo:{owner_lower}/{name_lower}` | 5 minutes | Fields needed by the `repositories` row and the API response: canonical owner and name, `github_repo_id`, `default_branch`, `description` (truncated), `stars`, `archived`, `pushed_at` |
+| Repository tree | `github:tree:{commit_sha}` | 10 minutes | `truncated` flag and entries as `{path, type, size, sha}`. Keyed by commit SHA, so content is immutable for its key. |
+
+The head-commit lookup is not cached. Reuse decisions depend on the current commit.
+
+**Expiry and pruning.**
+
+- An entry whose `expires_at` is in the past is never served as fresh. If it has an `etag`, the next request is conditional (`If-None-Match`). A `304` response refreshes `fetched_at` and `expires_at` and keeps the payload.
+- On each write, rows with `expires_at` in the past are deleted.
+- If more than 1,000 rows remain, the oldest rows by `fetched_at` are deleted until 1,000 remain.
+
+Index: `(expires_at)`.
+
+**Limit.** The 1,000-row cap bounds count, not bytes. Tree payloads can be large. A byte budget is not part of M1 and is listed as an open item in the threat model review.
 
 ### `analysis_scores` (M5)
 
@@ -158,7 +188,7 @@ Optional normalized storage of score components, so history charts do not parse 
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
-| `analysis_id` | INTEGER FK → analyses.id | no | `ON DELETE CASCADE` |
+| `analysis_id` | TEXT FK → analyses.id | no | `ON DELETE CASCADE` |
 | `kind` | TEXT | no | `health`, `security`, `license` |
 | `value` | INTEGER | no | 0 to 100 |
 | `explanation_json` | TEXT | no | |
@@ -167,18 +197,21 @@ Primary key: `(analysis_id, kind)`.
 
 ## 4. What is stored and what is not
 
-Stored: repository metadata that GitHub returns for a public repository; manifest and lockfile hashes; declared specs; resolved versions; registry and advisory data with source URLs and fetch times.
+Stored: repository metadata that GitHub returns for a public repository; manifest and lockfile hashes; declared specs; resolved versions; registry and advisory data with source URLs and fetch times; the analyzed commit SHA; normalized tree entries (paths, types, sizes, blob SHAs) for cached trees.
 
-Not stored: source code from the analyzed repository beyond manifest and lockfile text needed for parsing; GitHub tokens or any credential; client IP addresses (used only transiently for rate limiting, in memory).
+Not stored: source code from the analyzed repository beyond manifest and lockfile text needed for parsing; GitHub tokens or any credential; raw HTTP headers; client IP addresses (used only transiently for rate limiting, in memory).
 
 Manifest contents are kept only for the duration of an analysis unless a later milestone adds an explicit retention setting. Stored analyses keep parsed results and hashes, not full file text.
 
 ## 5. Retention
 
 - Analyses are kept until the operator deletes them. A retention setting is planned for M9.
-- `cache_entries` expire according to the TTL for each namespace (see ARCHITECTURE section 6 and the API document).
-- Failed analyses are kept for 7 days for troubleshooting, then pruned.
+- `cache_entries` expire by TTL and are pruned as described in section 3.
+- Failed analyses are kept for 7 days for troubleshooting, then pruned. This applies from M6; M1 stores no failed analyses.
 
-## 6. M0 status
+## 6. Status
 
-M0 creates no tables. `depwatch.models.Base` exists so that the first model in M1 uses the shared metadata. The health check executes `SELECT 1` and does not require any table.
+- M0 created no tables.
+- M1 creates `repositories`, `analyses` (M1 columns), and `cache_entries`.
+- `depwatch.models.Base` provides the shared metadata for all models.
+- The health check executes `SELECT 1` and does not require any table.

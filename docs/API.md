@@ -3,17 +3,17 @@
 Base path: `/api/v1`
 Format: JSON (`application/json; charset=utf-8`) for all responses. Request bodies must be JSON with `Content-Type: application/json`.
 
-Status: `GET /api/v1/health` is implemented in M0. All other endpoints are planned, with the milestone in which each arrives.
+Status: `GET /api/v1/health` is implemented in M0. `POST /api/v1/analyses` and `GET /api/v1/analyses/{id}` are specified for M1 (section 3). All other endpoints are planned, with the milestone in which each arrives.
 
 ## 1. Conventions
 
 ### 1.1 Versioning
 
-The path prefix carries the major version. Breaking changes require a new prefix. Additive changes (new fields, new endpoints) do not.
+The path prefix carries the major version. Breaking changes require a new prefix. Additive changes (new fields, new endpoints, new coverage statuses) do not.
 
 ### 1.2 Identifiers
 
-Analysis IDs are opaque strings. Clients must not parse them.
+Analysis IDs are opaque strings in canonical lowercase UUIDv7 form (RFC 9562), for example `0198f2c4-7d1e-7b2a-9c4f-3e5a6b7c8d9e`. Clients must not parse them. The server must treat any other string as not found.
 
 ### 1.3 Timestamps
 
@@ -32,20 +32,27 @@ Every error response, on every route, has this shape:
 }
 ```
 
-`code` is stable and machine-readable. `message` is safe for display. Stack traces, upstream response bodies, and internal identifiers are never included.
+`code` is stable and machine-readable. `message` is safe for display. Stack traces, upstream response bodies, tokens, and internal identifiers are never included.
 
-| HTTP status | When | Example `code` |
+| HTTP status | Code | When |
 |---|---|---|
-| 400 | Malformed request, invalid JSON, invalid parameter | `invalid_request`, `invalid_repo_url` |
-| 404 | Unknown route or resource | `not_found` |
-| 405 | Method not allowed on the route | `method_not_allowed` |
-| 409 | Conflict (e.g. analysis already running for the same repository) | `analysis_in_progress` |
-| 413 | Request body larger than `DEPWATCH_MAX_CONTENT_LENGTH` | `request_entity_too_large` |
-| 422 | Valid JSON that fails validation | `validation_failed` |
-| 429 | Rate limit exceeded; includes `Retry-After` | `rate_limited` |
-| 500 | Unexpected server error | `internal_error` |
-| 502 | An upstream service (GitHub, OSV, registries) returned an error | `upstream_error` |
-| 503 | Service degraded (e.g. database unavailable) | `service_unavailable` |
+| 400 | `invalid_request` | Body is not a JSON object, has unknown or missing fields, or a field has the wrong type |
+| 400 | `invalid_repo_url` | The repository URL fails validation (section 3.1) |
+| 404 | `not_found` | Unknown route |
+| 404 | `repo_not_found` | GitHub reports the repository as not found. Private repositories are reported the same way. |
+| 404 | `analysis_not_found` | No analysis with this ID exists, or the ID is malformed |
+| 405 | `method_not_allowed` | Method not allowed on the route |
+| 413 | `request_entity_too_large` | Request body larger than `DEPWATCH_MAX_CONTENT_LENGTH` |
+| 409 | `analysis_in_progress` | Reserved for asynchronous processing (M6). Not returned in M1. |
+| 422 | `validation_failed` | Reserved. Not used in M1; invalid input returns 400. |
+| 500 | `internal_error` | Unexpected server error |
+| 502 | `github_service_error` | GitHub returned a server error, rejected the server's credentials, or the connection failed after retries |
+| 502 | `github_unsupported_response` | GitHub's response was not valid JSON of the expected shape, a redirect was not allowed, or the repository has no commits |
+| 502 | `github_response_too_large` | GitHub's response exceeded the size limit (section 3.1.2) |
+| 503 | `github_rate_limited` | GitHub's rate limit was reached. Includes `Retry-After` when GitHub provides a reset time. |
+| 503 | `github_request_budget_exceeded` | The analysis needed more GitHub requests than the per-analysis limit (section 3.1.2) |
+| 503 | `service_unavailable` | The database is unavailable |
+| 504 | `github_timeout` | GitHub did not respond within the connect or read timeout after retries |
 
 ### 1.5 Security headers
 
@@ -89,13 +96,11 @@ The 503 body never contains driver error text; details are logged on the server.
 
 Unknown query parameters are ignored and not echoed.
 
-## 3. Planned endpoints
+## 3. Analysis endpoints (M1)
 
-Each endpoint below is planned. Field lists are the intended contract; they may gain fields before release but will not lose or rename them without a version change.
+### 3.1 `POST /api/v1/analyses`
 
-### 3.1 `POST /api/v1/analyses` (M1, persistence in M6)
-
-Submit a public GitHub repository for analysis.
+Analyzes a public GitHub repository. In M1 the analysis runs synchronously: the response is returned only after the analysis is complete or has failed. The `202 Accepted` status is reserved for asynchronous processing in M6.
 
 **Request**
 
@@ -103,72 +108,114 @@ Submit a public GitHub repository for analysis.
 { "repo_url": "https://github.com/owner/name" }
 ```
 
-Validation (strict; see THREAT_MODEL.md, T-01):
+The body must be a JSON object with exactly one field, `repo_url`, a string of at most 200 characters. Any other field returns `400 invalid_request`.
 
-- Scheme must be `https`.
-- Host must be exactly `github.com`.
-- Path must be exactly `/{owner}/{repo}`, optionally followed by a single trailing slash or `.git`.
-- Owner and repo must match GitHub's character rules. Query strings, fragments, user information, and ports are rejected.
-- The URL is normalized before storage.
+#### 3.1.1 URL validation
 
-**Response 202 Accepted** (new analysis queued)
+Validation runs before any network request. A URL is rejected with `400 invalid_repo_url` if any of the following is true:
+
+1. It contains a character outside printable ASCII (including whitespace and control characters), a `%`, or a `\`. Percent-encoded path components are rejected in M1.
+2. The scheme is not `https`. The scheme is matched case-insensitively.
+3. It contains user information (`user@` or `user:password@`) or a port.
+4. It contains a query (`?`) or a fragment (`#`), even an empty one.
+5. The host, compared case-insensitively, is not exactly `github.com`. Subdomains such as `www.github.com` and `api.github.com`, IP literals, and all other hosts are rejected.
+6. The path is not `/{owner}/{repo}`, optionally followed by one `/` or by `.git`. Accepted: `/owner/repo`, `/owner/repo/`, `/owner/repo.git`. Rejected: `/owner/repo.git/`, `/owner/repo//`, and any additional path segment.
+7. The owner is 1 to 39 characters: ASCII letters and digits, with single hyphens only between them. It cannot begin or end with a hyphen.
+8. The repository name is 1 to 100 characters: ASCII letters, digits, `-`, `_`, and `.`. The name `.` and the name `..` are rejected. The rules apply after a `.git` suffix is removed.
+
+**Normalization.** The scheme and host are lowercased. The result is `https://github.com/{owner}/{repo}`, with no trailing slash and no `.git` suffix. The stored repository uses the canonical owner and name returned by GitHub.
+
+#### 3.1.2 Processing and limits
+
+1. Validate the URL (section 3.1.1).
+2. Fetch repository metadata: `GET https://api.github.com/repos/{owner}/{repo}`. Cached for 5 minutes.
+3. Resolve the default branch's head commit: `GET https://api.github.com/repos/{owner}/{repo}/commits/{default_branch}`. Not cached, so that reuse decisions are based on the current commit.
+4. If a `complete` or `incomplete` analysis already exists for this repository and commit, return it with `reused: true` and make no tree request.
+5. Fetch the file tree at that commit: `GET https://api.github.com/repos/{owner}/{repo}/git/trees/{commit_sha}?recursive=1`. Cached for 10 minutes, keyed by commit SHA.
+6. Store the repository, the analysis, and its coverage in one transaction. Return the analysis.
+
+**Limits (applied to every GitHub request):**
+
+| Limit | Value |
+|---|---|
+| Connect timeout | 3 seconds |
+| Read timeout | 10 seconds |
+| Retries for transient failures | Maximum 2. Transient failures: timeouts, connection errors, and HTTP 500, 502, 503, and 504. Backoff is exponential with full jitter, starting at 0.5 seconds and capped at 4 seconds. |
+| Metadata response size | 1 MiB |
+| Tree response size | 10 MiB |
+| GitHub requests per analysis | 10, including retries and redirects |
+
+GitHub responses are not followed automatically across redirects. One redirect is followed only if it points to `https://api.github.com/repos/{owner}/{name}` (the repository was renamed). Any other redirect returns `502 github_unsupported_response`. Credentials are sent only to `api.github.com`.
+
+GitHub's `429` responses, and `403` responses that indicate a rate limit, return `503 github_rate_limited` without retry in M1.
+
+**Truncated trees.** GitHub may report `truncated: true` for very large trees. The analysis is then stored with status `incomplete`, and `coverage.tree` says what is missing. It is never reported as `complete`.
+
+**Failed requests.** A request that fails validation or upstream lookup creates no analysis record in M1. The error response is returned directly.
+
+#### 3.1.3 Response
+
+**Response 200 OK**: the analysis is complete or incomplete. Whether it was just created or reused, the body has the same shape:
 
 ```json
 {
-  "id": "an_01J...",
-  "status": "queued",
-  "repository": { "owner": "owner", "name": "name", "html_url": "https://github.com/owner/name" },
-  "links": { "self": "/api/v1/analyses/an_01J..." }
-}
-```
-
-**Response 200 OK**: an analysis for the same commit already exists and is complete. The existing analysis is returned, with `"reused": true`.
-
-**Response 409**: an analysis for this repository is already queued or running.
-
-### 3.2 `GET /api/v1/analyses/{id}` (M1)
-
-Status, summary, and scores.
-
-```json
-{
-  "id": "an_01J...",
+  "id": "0198f2c4-7d1e-7b2a-9c4f-3e5a6b7c8d9e",
   "status": "complete",
+  "reused": false,
   "created_at": "2026-12-14T04:21:38Z",
-  "finished_at": "2026-12-14T04:22:05Z",
+  "finished_at": "2026-12-14T04:21:40Z",
   "repository": {
-    "owner": "owner",
-    "name": "name",
+    "owner": "Owner",
+    "name": "Name",
+    "html_url": "https://github.com/Owner/Name",
     "default_branch": "main",
     "stars": 120,
     "archived": false,
     "last_pushed_at": "2026-11-30T10:00:00Z"
   },
+  "commit_sha": "3f2a9c1d0e4b5a6978f1e2d3c4b5a69788776655",
   "summary": {
-    "manifests": 2,
-    "dependencies_total": 84,
-    "dependencies_direct": 31,
-    "dependencies_with_resolved_version": 60,
-    "outdated": 12,
-    "advisories_matched": 3,
-    "licenses_missing": 2,
-    "licenses_for_review": 4
+    "manifests": null,
+    "dependencies_total": null,
+    "dependencies_direct": null,
+    "dependencies_with_resolved_version": null,
+    "outdated": null,
+    "advisories_matched": null,
+    "licenses_missing": null,
+    "licenses_for_review": null
   },
   "scores": {
-    "health": { "value": 72, "explanation_url": "/api/v1/analyses/an_01J.../scores" },
-    "security": { "value": 60, "explanation_url": "/api/v1/analyses/an_01J.../scores" },
-    "license": { "value": 85, "explanation_url": "/api/v1/analyses/an_01J.../scores" }
+    "health": { "value": null, "explanation_url": null },
+    "security": { "value": null, "explanation_url": null },
+    "license": { "value": null, "explanation_url": null }
   },
   "coverage": {
-    "osv": { "status": "complete", "note": "Queried for resolved versions only." },
-    "npm": { "status": "partial", "note": "2 packages not found in registry." },
-    "pypi": { "status": "complete" }
+    "github": { "status": "complete" },
+    "tree": { "status": "complete" },
+    "osv": { "status": "not_implemented", "note": "Planned for M4." },
+    "npm": { "status": "not_implemented", "note": "Planned for M3." },
+    "pypi": { "status": "not_implemented", "note": "Planned for M3." }
   },
+  "links": { "self": "/api/v1/analyses/0198f2c4-7d1e-7b2a-9c4f-3e5a6b7c8d9e" },
   "error": null
 }
 ```
 
-`scores.*.value` is `null` while the analysis is running or when it failed. `error` is `null` unless `status` is `failed`, in which case it is `{ "code", "message" }`.
+**Fields not yet available.** In M1, every field under `summary` and `scores` is `null`, because the data that fills it comes from later milestones (manifests in M2, registries in M3, advisories in M4, scores in M5). Null is never zero. The `reused` field appears only in `POST` responses.
+
+**Coverage statuses** are `complete`, `partial`, `incomplete`, `failed`, and `not_implemented`. `failed` and `incomplete` always come with a `note`. `not_implemented` means the data source is not part of this version of DepWatch, so its absence says nothing about the repository.
+
+**Response 200 with `status: "incomplete"`** is used when GitHub's tree was truncated. `coverage.tree` is then `{ "status": "incomplete", "note": "GitHub truncated the file tree. Files beyond the returned entries were not inspected." }`.
+
+**Response 400, 404, 413, 500, 502, 503, 504**: error responses as listed in section 1.4.
+
+### 3.2 `GET /api/v1/analyses/{id}`
+
+Returns a stored analysis. It has the same shape as the `POST` response, without the `reused` field.
+
+Reads never make upstream requests. An unknown or malformed `id` returns `404 analysis_not_found`.
+
+Analyses stored in M1 are `complete` or `incomplete`. The `queued`, `running`, and `failed` statuses are used from M6 onward. From M6, `error` is non-null only when `status` is `failed`, and is then `{ "code", "message" }`.
 
 ### 3.3 `GET /api/v1/analyses/{id}/scores` (M5)
 
@@ -245,7 +292,7 @@ Security findings for resolved versions.
 }
 ```
 
-`coverage_note` is always present. Its absence of advisories never implies that a dependency is secure.
+`coverage_note` is always present. The absence of advisories never implies that a dependency is secure.
 
 ### 3.6 `GET /api/v1/analyses/{id}/export` (M8)
 
@@ -264,26 +311,36 @@ Past analyses for one repository, newest first.
 ```json
 {
   "items": [
-    { "id": "an_01J...", "created_at": "2026-12-14T04:21:38Z", "status": "complete", "scores": { "health": 72, "security": 60, "license": 85 } }
+    { "id": "0198f2c4-7d1e-7b2a-9c4f-3e5a6b7c8d9e", "created_at": "2026-12-14T04:21:38Z", "status": "complete", "commit_sha": "3f2a9c1d0e4b5a6978f1e2d3c4b5a69788776655", "scores": { "health": null, "security": null, "license": null } }
   ],
   "next_cursor": null
 }
 ```
 
-`owner` and `name` are validated against the same rules as section 3.1.
+`owner` and `name` are validated against the rules in section 3.1.1, applied to the path segments.
 
 ### 3.8 `GET /api/v1/analyses` (M6)
 
 List recent analyses across repositories, newest first, with the same pagination rules.
 
-## 4. Behaviour requirements for planned endpoints
+## 4. Behaviour requirements
 
-- Analysis is asynchronous. Clients poll `GET /api/v1/analyses/{id}` until `status` is `complete` or `failed`. Polling intervals of at least 2 seconds are recommended, and the server may respond with `Retry-After` when it is busy.
-- Reads never trigger upstream calls. Only `POST /api/v1/analyses` causes outbound requests.
-- Responses from completed analyses are immutable. A new analysis creates a new ID.
-- Upstream failures never produce fabricated data. A failed registry lookup appears in `coverage`, and the affected dependencies show `unknown` status.
+- **M1 is synchronous.** `POST /api/v1/analyses` returns once the analysis is stored. There is no `queued` or `running` state in M1.
+- **M6 is asynchronous.** Submission returns `202 Accepted` with `status: "queued"`. Clients then poll `GET /api/v1/analyses/{id}` until `status` is `complete`, `incomplete`, or `failed`. Polling intervals of at least 2 seconds are recommended, and the server may respond with `Retry-After` when it is busy. The 409 `analysis_in_progress` response is also introduced in M6.
+- **Reuse is not a conflict.** A completed analysis for the same repository and commit returns `200` with `reused: true`. It never returns `409`.
+- **Concurrent identical submissions (M1).** Two simultaneous requests for the same repository and commit may both run upstream lookups. The database enforces at most one stored analysis per repository and commit (`complete` or `incomplete`). The request that loses the insert returns the stored analysis with `reused: true`.
+- **Reads never trigger upstream calls.** Only `POST /api/v1/analyses` causes outbound requests.
+- **Responses from stored analyses are immutable.** A new analysis for the same commit is not created; the stored one is returned.
+- **Upstream failures never produce fabricated data.** A failed lookup is returned as an error or recorded in `coverage`, and the affected data is never shown as clean, current, or complete.
+- **Retry-After.** When GitHub provides a rate-limit reset time, `github_rate_limited` responses include `Retry-After` in seconds.
 
 ## 5. Changes from earlier drafts
 
 - The base path is `/api/v1`, not `/api`, so that the version is explicit from the start.
 - Health moved from `/api/health` to `/api/v1/health` for consistency.
+- M1 analysis is synchronous. Earlier drafts returned `202 Accepted` for new analyses. That response is now reserved for M6 asynchronous processing.
+- Reuse of a completed analysis returns `200` with `reused: true`. Earlier drafts returned `200` for reuse and `409` for in-progress work; in M1 the `409` response is not returned.
+- Analysis IDs are UUIDv7 strings. Earlier drafts showed an `an_` prefix with a ULID-like value.
+- The response carries `commit_sha`, and the `summary` and `scores` fields are `null` until the milestone that provides them.
+- The `incomplete` analysis status and the coverage statuses `partial`, `incomplete`, `failed`, and `not_implemented` are defined in M1.
+- The generic `upstream_error` code is replaced by the specific GitHub codes in section 1.4.
