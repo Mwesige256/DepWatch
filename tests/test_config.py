@@ -93,3 +93,31 @@ def test_config_is_immutable() -> None:
     cfg = Config()
     with pytest.raises(AttributeError):
         cfg.env = "production"  # type: ignore[misc]
+
+
+def test_github_token_is_absent_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEPWATCH_GITHUB_TOKEN", raising=False)
+    assert Config.from_env().github_token is None
+
+
+def test_blank_github_token_is_treated_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEPWATCH_GITHUB_TOKEN", "")
+    assert Config.from_env().github_token is None
+
+
+def test_github_token_is_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEPWATCH_GITHUB_TOKEN", "ghp_example_token_value")
+    assert Config.from_env().github_token == "ghp_example_token_value"
+
+
+def test_github_token_is_hidden_from_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEPWATCH_GITHUB_TOKEN", "ghp_example_token_value")
+    assert "ghp_example_token_value" not in repr(Config.from_env())
+
+
+@pytest.mark.parametrize("raw", ["has space", "tab\there", "non-ascii-é", "x" * 256])
+def test_malformed_github_token_is_rejected_without_echoing_it(raw: str) -> None:
+    with pytest.raises(ConfigError) as info:
+        Config(github_token=raw)
+    assert raw not in str(info.value)
+    assert "DEPWATCH_GITHUB_TOKEN" in str(info.value)

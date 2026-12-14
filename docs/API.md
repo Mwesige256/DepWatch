@@ -43,13 +43,16 @@ Every error response, on every route, has this shape:
 | 404 | `analysis_not_found` | No analysis with this ID exists, or the ID is malformed |
 | 405 | `method_not_allowed` | Method not allowed on the route |
 | 413 | `request_entity_too_large` | Request body larger than `DEPWATCH_MAX_CONTENT_LENGTH` |
+| 409 | `repository_identity_conflict` | A stored repository record already uses the requested name for a different GitHub repository ID. Nothing is overwritten. |
 | 409 | `analysis_in_progress` | Reserved for asynchronous processing (M6). Not returned in M1. |
 | 422 | `validation_failed` | Reserved. Not used in M1; invalid input returns 400. |
 | 500 | `internal_error` | Unexpected server error |
-| 502 | `github_service_error` | GitHub returned a server error, rejected the server's credentials, or the connection failed after retries |
+| 502 | `github_credentials_invalid` | GitHub rejected the server's credentials (HTTP 401). Not a rate limit. |
+| 502 | `github_access_restricted` | GitHub refused access to the repository for the server's credentials (HTTP 403 without a rate-limit signal). Not a rate limit. |
+| 502 | `github_service_error` | GitHub returned a server error, or the connection failed after retries |
 | 502 | `github_unsupported_response` | GitHub's response was not valid JSON of the expected shape, a redirect was not allowed, or the repository has no commits |
 | 502 | `github_response_too_large` | GitHub's response exceeded the size limit (section 3.1.2) |
-| 503 | `github_rate_limited` | GitHub's rate limit was reached. Includes `Retry-After` when GitHub provides a reset time. |
+| 503 | `github_rate_limited` | GitHub's rate limit was reached (HTTP 429, or HTTP 403 with a rate-limit signal). Includes `Retry-After` when GitHub provides a reset time. |
 | 503 | `github_request_budget_exceeded` | The analysis needed more GitHub requests than the per-analysis limit (section 3.1.2) |
 | 503 | `service_unavailable` | The database is unavailable |
 | 504 | `github_timeout` | GitHub did not respond within the connect or read timeout after retries |

@@ -59,11 +59,15 @@ Dependencies point downward only. A layer may import from the layers below it, n
 | `depwatch.database` | SQLite engine, pragmas, session factory, connectivity check | M0 |
 | `depwatch.app` | Application factory; wires configuration, database, errors, headers, and routes | M0 |
 | `depwatch.api` | Blueprints and error handling; no business logic | M0 (health only) |
-| `depwatch.security` | Security headers (M0); URL validation and outbound guard (M1) | M0 partial |
+| `depwatch.security` | Security headers (M0); URL validation and outbound guard (M1) | M0 partial; M1 adds `urls.py` and `outbound.py` |
+| `depwatch.errors` | `ApiError`, the expected-failure type that carries a stable code and status | M1 |
+| `depwatch.cache` | Response cache with TTL, ETag revalidation, entry-count and byte limits | M1 |
+| `depwatch.ids` | UUIDv7 analysis identifiers | M1 |
+| `depwatch.clock` | Injectable UTC clock and timestamp format | M1 |
 | `depwatch.models` | SQLAlchemy declarative base; domain models | Base in M0; domain models in M1 and M6 |
 | `depwatch.services` | Analysis orchestration, scoring, licensing, export | Planned M1 onward |
 | `depwatch.parsers` | Pure functions from manifest text to dependency records | Planned M2 |
-| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | GitHub in M1; npm and PyPI in M3; OSV in M4 |
+| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | GitHub in M1 (`integrations/github.py`); npm and PyPI in M3; OSV in M4 |
 
 **Rules enforced by review:**
 

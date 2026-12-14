@@ -62,6 +62,7 @@ One row per completed analysis. Columns marked M5 or M6 are created with the tab
 | `repository_id` | INTEGER FK → repositories.id | no | M1 | `ON DELETE CASCADE` |
 | `status` | TEXT | no | M1 | M1 stores `complete` or `incomplete`. `queued`, `running`, and `failed` are used from M6. |
 | `commit_sha` | TEXT | no | M1 | Head commit of the default branch that was analyzed |
+| `repository_json` | TEXT | no | M1 | Snapshot of the repository fields when the analysis ran. Keeps stored analyses immutable after a later rename or metadata change. Added to the design in M1. |
 | `coverage_json` | TEXT | no | M1 | Per-source coverage statuses and notes (API section 3.1.3) |
 | `created_at` | TEXT | no | M1 | |
 | `finished_at` | TEXT | no | M1 | Set when the row is written. In M1 rows are written only when finished. |
@@ -159,6 +160,7 @@ Response cache for upstream calls. Stores only normalized payloads, never raw he
 |---|---|---|---|
 | `cache_key` | TEXT PK | no | Namespaced key (see below) |
 | `payload_json` | TEXT | no | Normalized response body (see below) |
+| `size_bytes` | INTEGER | no | UTF-8 byte length of `payload_json`, so byte limits need no measurement per row. Added in M1. |
 | `etag` | TEXT | yes | `ETag` header value, for conditional requests |
 | `fetched_at` | TEXT | no | When the upstream response was received |
 | `expires_at` | TEXT | no | `fetched_at` plus the TTL for the namespace |

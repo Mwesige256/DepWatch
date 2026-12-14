@@ -1,0 +1,6 @@
+{
+  "_provenance": "SYNTHETIC: constructed from GitHub REST error-message conventions, NOT recorded from api.github.com. Replace with a recorded response before relying on it.",
+  "message": "Moved Permanently",
+  "documentation_url": "https://docs.github.com/rest",
+  "url": "https://api.github.com/repositories/1"
+}

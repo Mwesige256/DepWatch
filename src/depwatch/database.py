@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from depwatch.config import ConfigError
+from depwatch.models import Base
 
 # Key under which the Database instance is stored in ``app.extensions``.
 DATABASE_EXTENSION = "depwatch.database"
@@ -60,6 +61,10 @@ class Database:
         """Run a trivial query. Raises SQLAlchemy errors if the database is unusable."""
         with self._engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+
+    def create_schema(self) -> None:
+        """Create missing tables. Before M6 the application owns the schema (DATABASE_SCHEMA.md)."""
+        Base.metadata.create_all(self._engine)
 
     def dispose(self) -> None:
         """Close pooled connections."""
