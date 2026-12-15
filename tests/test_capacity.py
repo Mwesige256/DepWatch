@@ -184,3 +184,87 @@ def test_config_default_and_validation(tmp_path: Path) -> None:
     for bad in ("0", "65", "many"):
         with pytest.raises(ConfigError):
             Config.from_env({"DEPWATCH_MAX_CONCURRENT_ANALYSES": bad})
+
+
+def test_threaded_http_burst_is_bounded_refused_cleanly_and_recovers(db_path: Path) -> None:
+    """Real HTTP server with concurrent clients. Admission must hold under contention."""
+    import json
+    import urllib.error
+    import urllib.request
+
+    from werkzeug.serving import make_server
+
+    class Slow:
+        def __init__(self) -> None:
+            self.lock = threading.Lock()
+            self.inside = 0
+            self.peak = 0
+            self.calls = 0
+
+        def __getattr__(self, name: str) -> Any:
+            def call(*args: Any, **kwargs: Any) -> None:
+                with self.lock:
+                    self.calls += 1
+                    self.inside += 1
+                    self.peak = max(self.peak, self.inside)
+                try:
+                    time.sleep(0.3)
+                    raise ApiError(502, "github_service_error", "Upstream failed.")
+                finally:
+                    with self.lock:
+                        self.inside -= 1
+
+            return call
+
+    config = Config(
+        env="testing",
+        database_url=f"sqlite:///{db_path}",
+        log_level="ERROR",
+        max_concurrent_analyses=2,
+    )
+    application = create_app(config)
+    upstream = Slow()
+    application.extensions[GITHUB_EXTENSION] = upstream
+    server = make_server("127.0.0.1", 0, application, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def post(index: int) -> tuple[int, str | None, str | None]:
+        body = json.dumps({"repo_url": f"https://github.com/o/r{index}"}).encode()
+        request = urllib.request.Request(
+            base + "/api/v1/analyses",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.status, None, None
+        except urllib.error.HTTPError as error:
+            payload = json.loads(error.read() or b"{}")
+            return error.code, error.headers.get("Retry-After"), payload["error"]["code"]
+
+    try:
+        results: list[tuple[int, str | None, str | None]] = [(0, None, None)] * 10
+        threads = [
+            threading.Thread(target=lambda i=i: results.__setitem__(i, post(i))) for i in range(10)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        admitted = [r for r in results if r[0] == 502]
+        refused = [r for r in results if r[0] == 503]
+        assert len(admitted) + len(refused) == 10
+        assert len(admitted) == 2  # exactly the limit ran upstream at the same time
+        assert all(r[2] == "analysis_capacity" and r[1] == "1" for r in refused)
+        assert upstream.peak <= 2 and upstream.calls == 2
+        assert _stored_counts(application) == (0, 0)  # nothing from refused or failed work
+        assert application.extensions[CAPACITY_EXTENSION]._slots._value == 2  # all released
+
+        # Recovery: a fresh burst is admitted again.
+        assert post(100)[0] == 502
+    finally:
+        server.shutdown()
+        application.extensions[DATABASE_EXTENSION].dispose()

@@ -59,6 +59,14 @@ class TransportTLSFailure(Exception):
     """TLS negotiation or certificate verification failed. Not retried."""
 
 
+class TransportRejected(Exception):
+    """The request could not be formed, for example a header value with a line break.
+
+    Not retried. Carries no text from the request, so a secret in a header cannot
+    reach logs through this exception.
+    """
+
+
 class ResponseTooLarge(Exception):
     """The response exceeded its byte limit. Reading stopped at the limit."""
 
@@ -177,13 +185,16 @@ class _AttemptGuard:
                 _shutdown_fd(fd)
 
     def expire(self, connection: Any) -> None:
+        # The connection's own socket is shut down under the lock too. close() takes
+        # the same lock before the connection is closed, so a descriptor number that
+        # is freed and reused elsewhere can never be shut down by mistake.
         with self._lock:
             if self._closed:
                 return
             self.expired.set()
             for fd in self._fds:
                 _shutdown_fd(fd)
-        _shutdown(getattr(connection, "sock", None))
+            _shutdown(getattr(connection, "sock", None))
 
     def close(self) -> None:
         with self._lock:
@@ -324,6 +335,9 @@ def _request(connection: _Connection, path: str, headers: Mapping[str, str]) -> 
         raise TransportTimeout from None
     except (OSError, http.client.HTTPException):
         raise TransportFailure from None
+    except ValueError:
+        # http.client puts the offending header value in its message. Discard it.
+        raise TransportRejected from None
 
 
 def _read_limited(raw: Any, max_bytes: int, expired: threading.Event) -> bytes:

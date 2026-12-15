@@ -187,7 +187,7 @@ The head-commit lookup is not cached. Reuse decisions depend on the current comm
 
 Index: `(expires_at)`.
 
-**Limit.** The 1,000-row cap bounds count, not bytes. Tree payloads can be large. A byte budget is not part of M1 and is listed as an open item in the threat model review.
+**Limit.** The cache holds at most 1,000 rows and at most 128 MiB of payload in total. A single payload over 8 MiB is not stored, so a tree between 8 MiB and the 10 MiB response limit is fetched on every request. These values are provisional (`docs/THREAT_MODEL.md`, R-5).
 
 ### `analysis_scores` (M5)
 
