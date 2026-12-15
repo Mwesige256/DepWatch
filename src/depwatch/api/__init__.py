@@ -6,8 +6,10 @@ from __future__ import annotations
 
 from flask import Flask
 
+from depwatch.api.analyses import bp as analyses_bp
 from depwatch.api.health import bp as health_bp
 
 
 def register_routes(app: Flask) -> None:
     app.register_blueprint(health_bp)
+    app.register_blueprint(analyses_bp)

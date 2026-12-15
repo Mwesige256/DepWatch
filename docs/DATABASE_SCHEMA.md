@@ -29,7 +29,7 @@ cache_entries (independent key-value store with expiry)
 
 ### `repositories` (M1)
 
-One row per GitHub repository. Updated when a new analysis of the repository refreshes its metadata.
+One row per GitHub repository. Written only by a successful request: when a new analysis is stored, or when a request reuses a stored analysis (which refreshes the row, for example after a rename). A request that fails upstream writes no repository row.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
@@ -62,6 +62,7 @@ One row per completed analysis. Columns marked M5 or M6 are created with the tab
 | `repository_id` | INTEGER FK → repositories.id | no | M1 | `ON DELETE CASCADE` |
 | `status` | TEXT | no | M1 | M1 stores `complete` or `incomplete`. `queued`, `running`, and `failed` are used from M6. |
 | `commit_sha` | TEXT | no | M1 | Head commit of the default branch that was analyzed |
+| `repository_json` | TEXT | no | M1 | Snapshot of the repository fields when the analysis ran. Keeps stored analyses immutable after a later rename or metadata change. Added to the design in M1. |
 | `coverage_json` | TEXT | no | M1 | Per-source coverage statuses and notes (API section 3.1.3) |
 | `created_at` | TEXT | no | M1 | |
 | `finished_at` | TEXT | no | M1 | Set when the row is written. In M1 rows are written only when finished. |
@@ -159,6 +160,7 @@ Response cache for upstream calls. Stores only normalized payloads, never raw he
 |---|---|---|---|
 | `cache_key` | TEXT PK | no | Namespaced key (see below) |
 | `payload_json` | TEXT | no | Normalized response body (see below) |
+| `size_bytes` | INTEGER | no | UTF-8 byte length of `payload_json`, so byte limits need no measurement per row. Added in M1. |
 | `etag` | TEXT | yes | `ETag` header value, for conditional requests |
 | `fetched_at` | TEXT | no | When the upstream response was received |
 | `expires_at` | TEXT | no | `fetched_at` plus the TTL for the namespace |
@@ -172,6 +174,11 @@ Response cache for upstream calls. Stores only normalized payloads, never raw he
 
 The head-commit lookup is not cached. Reuse decisions depend on the current commit.
 
+**Known limits of the cache (M1).**
+
+- A normalized payload over 8 MiB is not stored. The request still succeeds, and the next request fetches upstream again. This can happen for very large trees.
+- Metadata is cached by the name the request used. After a rename, a request under the old name can return cached metadata for up to 5 minutes. The stored analysis is keyed by GitHub's repository ID, so it is not affected.
+
 **Expiry and pruning.**
 
 - An entry whose `expires_at` is in the past is never served as fresh. If it has an `etag`, the next request is conditional (`If-None-Match`). A `304` response refreshes `fetched_at` and `expires_at` and keeps the payload.
@@ -180,7 +187,7 @@ The head-commit lookup is not cached. Reuse decisions depend on the current comm
 
 Index: `(expires_at)`.
 
-**Limit.** The 1,000-row cap bounds count, not bytes. Tree payloads can be large. A byte budget is not part of M1 and is listed as an open item in the threat model review.
+**Limit.** The cache holds at most 1,000 rows and at most 128 MiB of payload in total. A single payload over 8 MiB is not stored, so a tree between 8 MiB and the 10 MiB response limit is fetched on every request. These values are provisional (`docs/THREAT_MODEL.md`, R-5).
 
 ### `analysis_scores` (M5)
 

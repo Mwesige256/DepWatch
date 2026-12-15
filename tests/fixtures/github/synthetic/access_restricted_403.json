@@ -1,0 +1,6 @@
+{
+  "_provenance": "SYNTHETIC: hand-constructed from remembered GitHub REST response shapes. NOT recorded from api.github.com and NOT checked against GitHub's current documentation in this repository. Treat as a placeholder for the upstream behaviour, not evidence of it. Replace with a recorded response before relying on it.",
+  "message": "Resource not accessible by integration",
+  "documentation_url": "https://docs.github.com/rest",
+  "status": "403"
+}

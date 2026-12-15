@@ -59,11 +59,15 @@ Dependencies point downward only. A layer may import from the layers below it, n
 | `depwatch.database` | SQLite engine, pragmas, session factory, connectivity check | M0 |
 | `depwatch.app` | Application factory; wires configuration, database, errors, headers, and routes | M0 |
 | `depwatch.api` | Blueprints and error handling; no business logic | M0 (health only) |
-| `depwatch.security` | Security headers (M0); URL validation and outbound guard (M1) | M0 partial |
+| `depwatch.security` | Security headers (M0); URL validation and outbound guard (M1) | M0 partial; M1 adds `urls.py` and `outbound.py` |
+| `depwatch.errors` | `ApiError`, the expected-failure type that carries a stable code and status | M1 |
+| `depwatch.cache` | Response cache with TTL, ETag revalidation, entry-count and byte limits | M1 |
+| `depwatch.ids` | UUIDv7 analysis identifiers | M1 |
+| `depwatch.clock` | Injectable UTC clock and timestamp format | M1 |
 | `depwatch.models` | SQLAlchemy declarative base; domain models | Base in M0; domain models in M1 and M6 |
 | `depwatch.services` | Analysis orchestration, scoring, licensing, export | Planned M1 onward |
 | `depwatch.parsers` | Pure functions from manifest text to dependency records | Planned M2 |
-| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | GitHub in M1; npm and PyPI in M3; OSV in M4 |
+| `depwatch.integrations` | Clients for GitHub, OSV, npm, and PyPI with timeouts and retries | GitHub in M1 (`integrations/github.py`); npm and PyPI in M3; OSV in M4 |
 
 **Rules enforced by review:**
 
@@ -119,8 +123,12 @@ In M1 the pipeline runs synchronously inside the request. The API returns once t
 
 These rules apply to the GitHub client and the outbound guard. The API contract is in `docs/API.md` section 3.1; storage is in `docs/DATABASE_SCHEMA.md`.
 
-- **Outbound guard (`depwatch.security`).** The only permitted host is `api.github.com`, set in code and not configurable. Connections use `http.client` with TLS certificate verification enabled. Redirects are never followed automatically. A single same-host redirect to `/repos/{owner}/{name}` is followed explicitly; any other redirect is an error. The guard enforces the connect timeout (3 s), read timeout (10 s), and streamed response size limits (1 MiB metadata, 10 MiB tree). A response that exceeds a limit is abandoned without reading further.
-- **Budget.** Each analysis may make at most 10 GitHub requests, counting retries and redirects. Transient failures are retried at most twice, with exponential backoff and full jitter starting at 0.5 s and capped at 4 s. Rate-limit responses are not retried.
+- **Outbound guard (`depwatch.security`).** The only permitted host is `api.github.com`, set in code and not configurable. Connections use `http.client` with TLS certificate verification enabled. Redirects are never followed automatically, and this is the M1 behaviour. Any `3xx` response is returned to the caller as a response, never turned into a second request. The guard does not inspect the `Location` header, and the header is discarded.
+
+  - **HTTP status handling.** A `3xx` from GitHub becomes `502 github_unsupported_response` with the message "Redirects are not followed in this release." It is checked after the `404`, `409` and `403` mappings and before the generic `5xx` mapping. It is never retried, because it is not in the retryable set (`500`, `502`, `503`, `504`). A `304` is treated as a cache refresh only when a cached entry exists. Otherwise it falls through to the same `3xx` mapping. The client sends `If-None-Match` only when it holds a cached ETag, so a `304` normally follows a conditional request, but an unexpected `304` is handled safely rather than assumed away.
+  - **Security rationale.** Following a `Location` would send the request, including the `Authorization` header when a token is configured, to a host or path chosen by the response. Each hop would then need its own host, path and credential checks. Refusing redirects keeps the fixed-host rule simple and means a token never leaves `api.github.com`.
+  - **Deferred rename-redirect support.** The approved design follows one rename redirect to `https://api.github.com/repos/{owner}/{name}`. That behaviour is deferred and is not implemented. It must not be added until a real rename response has been recorded, reviewed and added to `tests/fixtures/github/captured/`. Any future version must re-validate the host, path and SHA on the hop, count the hop against the request budget, and allow at most one hop. Renamed repositories return `502 github_unsupported_response` until then. The guard enforces the connect timeout (3 s), read timeout (10 s, per socket read), a total cap of 13 s per network attempt (enforced by a monotonic timer that aborts the socket, covering the connect, TLS handshake, headers and body), and streamed response size limits (1 MiB metadata, 10 MiB tree). A response that exceeds a limit is abandoned without reading further.
+- **Budget.** Each analysis may make at most 10 GitHub network attempts, counting retries. Redirects are never followed, so they add no attempts. Transient failures are retried at most twice, with exponential backoff and full jitter starting at 0.5 s and capped at 4 s. Rate-limit responses are not retried.
 - **Credentials.** `DEPWATCH_GITHUB_TOKEN` is optional and is read only from the environment. It is sent only to `api.github.com`, never stored, never logged, and never included in cache entries or error messages.
 - **Caching.** Repository metadata is cached for 5 minutes, and the tree for 10 minutes, keyed by commit SHA. Expired entries with an ETag are revalidated with a conditional request. Error responses are never cached. Pruning follows `docs/DATABASE_SCHEMA.md` section 3.
 - **Reuse.** The analysis for a repository and commit is stored once. A later request for the same commit returns the stored analysis with `reused: true` and does not refetch the tree.

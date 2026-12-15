@@ -43,16 +43,20 @@ Every error response, on every route, has this shape:
 | 404 | `analysis_not_found` | No analysis with this ID exists, or the ID is malformed |
 | 405 | `method_not_allowed` | Method not allowed on the route |
 | 413 | `request_entity_too_large` | Request body larger than `DEPWATCH_MAX_CONTENT_LENGTH` |
+| 409 | `repository_identity_conflict` | A stored repository record already uses the requested name for a different GitHub repository ID. Nothing is overwritten. |
 | 409 | `analysis_in_progress` | Reserved for asynchronous processing (M6). Not returned in M1. |
 | 422 | `validation_failed` | Reserved. Not used in M1; invalid input returns 400. |
 | 500 | `internal_error` | Unexpected server error |
-| 502 | `github_service_error` | GitHub returned a server error, rejected the server's credentials, or the connection failed after retries |
+| 502 | `github_credentials_invalid` | GitHub rejected the server's credentials (HTTP 401). Not a rate limit. |
+| 502 | `github_access_restricted` | GitHub refused access to the repository for the server's credentials (HTTP 403 without a rate-limit signal). Not a rate limit. |
+| 502 | `github_service_error` | GitHub returned a server error, or the connection failed after retries |
 | 502 | `github_unsupported_response` | GitHub's response was not valid JSON of the expected shape, a redirect was not allowed, or the repository has no commits |
 | 502 | `github_response_too_large` | GitHub's response exceeded the size limit (section 3.1.2) |
-| 503 | `github_rate_limited` | GitHub's rate limit was reached. Includes `Retry-After` when GitHub provides a reset time. |
+| 503 | `github_rate_limited` | GitHub's rate limit was reached (HTTP 429, or HTTP 403 with a rate-limit signal). Includes `Retry-After` when GitHub provides a reset time. |
 | 503 | `github_request_budget_exceeded` | The analysis needed more GitHub requests than the per-analysis limit (section 3.1.2) |
+| 503 | `analysis_capacity` | Too many analyses are in progress on this server. Includes `Retry-After: 1`. Nothing was stored and GitHub was not contacted (section 3.1.2). |
 | 503 | `service_unavailable` | The database is unavailable |
-| 504 | `github_timeout` | GitHub did not respond within the connect or read timeout after retries |
+| 504 | `github_timeout` | GitHub did not finish a response within the per-attempt time cap (section 3.1.2) after retries |
 
 ### 1.5 Security headers
 
@@ -139,15 +143,24 @@ Validation runs before any network request. A URL is rejected with `400 invalid_
 | Limit | Value |
 |---|---|
 | Connect timeout | 3 seconds |
-| Read timeout | 10 seconds |
+| Read timeout | 10 seconds, per socket read |
+| Total time per network attempt | 13 seconds, from the start of connecting until the body is fully read. Enforced by a monotonic timer that aborts the socket, so a slow response cannot extend an attempt past it. |
 | Retries for transient failures | Maximum 2. Transient failures: timeouts, connection errors, and HTTP 500, 502, 503, and 504. Backoff is exponential with full jitter, starting at 0.5 seconds and capped at 4 seconds. |
 | Metadata response size | 1 MiB |
 | Tree response size | 10 MiB |
-| GitHub requests per analysis | 10, including retries and redirects |
+| Network attempts per analysis | 10, counting every retry. Redirects are never followed, so they add no attempts. The M1 worst case is 9: three core requests with three attempts each. |
 
-GitHub responses are not followed automatically across redirects. One redirect is followed only if it points to `https://api.github.com/repos/{owner}/{name}` (the repository was renamed). Any other redirect returns `502 github_unsupported_response`. Credentials are sent only to `api.github.com`.
+GitHub responses are not followed automatically across redirects. The approved design follows one redirect to `https://api.github.com/repos/{owner}/{name}` (the repository was renamed). **M1 implementation status:** that redirect is not followed yet. No real rename response has been validated, so every 3xx returns `502 github_unsupported_response` until one is recorded and reviewed. Credentials are sent only to `api.github.com`.
+
+**Response size, commit lookup.** The head-commit response is limited to 1 MiB. This limit was not in the approved table above and is listed here for review.
+
+**Length rule.** A `repo_url` longer than 200 characters returns `400 invalid_repo_url`, the same code as other URL validation failures.
 
 GitHub's `429` responses, and `403` responses that indicate a rate limit, return `503 github_rate_limited` without retry in M1.
+
+**Worst-case time.** M1 makes at most three GitHub requests in sequence. Each request takes at most 40.5 seconds (three attempts of at most 13 seconds, plus at most 1.5 seconds of backoff). The worst case is therefore about 2 minutes and 1 second, before local storage. Clients should allow at least that long.
+
+**Admission control.** At most `DEPWATCH_MAX_CONCURRENT_ANALYSES` analysis requests (default 4, range 1 to 64) run at once in each server process. A request beyond that limit returns `503 analysis_capacity` with `Retry-After: 1` before any database write or GitHub request, so nothing is stored. The limit is checked after the request body is validated, so an invalid request does not use a slot. `GET` requests are not limited. Each process has its own limit, so a deployment with several processes allows several times the number shown.
 
 **Truncated trees.** GitHub may report `truncated: true` for very large trees. The analysis is then stored with status `incomplete`, and `coverage.tree` says what is missing. It is never reported as `complete`.
 
