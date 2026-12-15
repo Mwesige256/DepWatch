@@ -72,6 +72,7 @@ All settings come from environment variables. See [`.env.example`](.env.example)
 | `DEPWATCH_DATABASE_URL` | `sqlite:///instance/depwatch.db` | SQLite URL. Other database engines are not supported in this release. |
 | `DEPWATCH_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR`. |
 | `DEPWATCH_MAX_CONTENT_LENGTH` | `1048576` | Maximum request body size in bytes (1 MiB; at most 16 MiB). |
+| `DEPWATCH_MAX_CONCURRENT_ANALYSES` | `4` | Analysis requests that may run at once in this process (1 to 64). Further requests get `503 analysis_capacity`. |
 | `DEPWATCH_GITHUB_TOKEN` | unset | Optional GitHub token, read only from the environment. Raises GitHub rate limits. Sent only in the `Authorization` header to `api.github.com`. Never logged, never returned by the API. Use a token with read-only public access. |
 
 Invalid values stop the application at startup with a message naming the setting. The message never includes the value itself.

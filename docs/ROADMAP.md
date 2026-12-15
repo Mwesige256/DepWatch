@@ -17,6 +17,7 @@ Each milestone ends with its tests passing when run, not merely written. A miles
 | 2026-12-14 | API paths are versioned under `/api/v1`. |
 | 2026-12-14 | Docker and Compose move from M0 to M9. M0 scope is the list in the project brief (scaffolding, factory, configuration, SQLite, health, tests, CI, README). |
 | 2026-12-14 | M1 analyses are synchronous. Persisted analyses, opaque UUIDv7 identifiers, and the analyzed commit SHA are in M1. `202 Accepted` is reserved for M6 asynchronous processing. Reuse of a completed analysis returns `200` with `reused: true`, not `409`. |
+| 2026-12-15 | M1 hardening, approved by the project owner. (1) Total cap of 13 s per network attempt, enforced by a monotonic timer that aborts the socket (N-1). (2) Admission control: 4 concurrent analyses per process by default, refusals return `503 analysis_capacity` and store nothing (N-4). (3) The M1 budget stays at 10 network attempts, because M1 needs at most 9. The approved 39-attempt budget applies to M2 (D1). (4) Fixture waiver accepted: 3 recorded and 7 labelled synthetic fixtures (`docs/reviews/m1-fixture-waiver.md`). |
 | 2026-12-14 | M1 outbound limits: connect timeout 3 s, read timeout 10 s, at most 2 retries with backoff and jitter, 1 MiB metadata and 10 MiB tree size caps, at most 10 GitHub requests per analysis. Cache TTLs: repository metadata 5 min, tree 10 min. The cache holds at most 1,000 entries. |
 | 2026-12-14 | M1 manifest parsing is not in M1. It stays in M2, as this roadmap already states. |
 

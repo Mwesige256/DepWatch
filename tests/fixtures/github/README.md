@@ -48,7 +48,7 @@ To replace a synthetic file: record the real response, sanitize it under section
 
 ## 3. Acceptance status
 
-The roadmap's M1 acceptance criterion asks for recorded fixtures for the GitHub client. This directory has **3 recorded and 7 synthetic** fixtures. The gap is proposed for a written waiver. The waiver is **not approved** until a human accepts it (see the M1 acceptance review in the planning documents).
+The roadmap's M1 acceptance criterion asks for recorded fixtures for the GitHub client. This directory has **3 recorded and 7 synthetic** fixtures. The gap is covered by a written waiver, **approved by the project owner on 2026-12-15** (`docs/reviews/m1-fixture-waiver.md`). The waiver accepts 3 recorded and 7 labelled synthetic fixtures. It does not make the synthetic fixtures evidence of upstream behaviour, and the unverified behaviour in section 4 stays unverified.
 
 ## 4. Unverified upstream behaviour
 

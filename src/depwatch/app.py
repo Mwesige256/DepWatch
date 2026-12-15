@@ -18,6 +18,7 @@ from depwatch.database import DATABASE_EXTENSION, Database
 from depwatch.integrations.github import GitHubClient
 from depwatch.security.headers import register_security_headers
 from depwatch.security.outbound import OutboundClient
+from depwatch.services.capacity import CAPACITY_EXTENSION, AnalysisCapacity
 
 # Key under which the validated Config is stored in ``app.extensions``.
 CONFIG_EXTENSION = "depwatch.config"
@@ -41,6 +42,7 @@ def create_app(config: Config | None = None) -> Flask:
     database.create_schema()
     app.extensions[DATABASE_EXTENSION] = database
     app.extensions[CLOCK_EXTENSION] = utc_now
+    app.extensions[CAPACITY_EXTENSION] = AnalysisCapacity(settings.max_concurrent_analyses)
     # Tests may replace the GitHub client through app.extensions with a fake.
     app.extensions[GITHUB_EXTENSION] = GitHubClient(
         OutboundClient(),

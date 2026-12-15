@@ -21,6 +21,8 @@ _TOKEN_RE = re.compile(r"[\x21-\x7e]{1,255}")
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR"})
 DEFAULT_DATABASE_URL = "sqlite:///instance/depwatch.db"
 DEFAULT_MAX_CONTENT_LENGTH = 1024 * 1024  # 1 MiB; see docs/THREAT_MODEL.md
+DEFAULT_MAX_CONCURRENT_ANALYSES = 4
+MAX_CONCURRENT_ANALYSES_LIMIT = 64
 MAX_ALLOWED_CONTENT_LENGTH = 16 * 1024 * 1024
 
 
@@ -40,6 +42,7 @@ class Config:
     database_url: str = DEFAULT_DATABASE_URL
     log_level: str = "INFO"
     max_content_length: int = DEFAULT_MAX_CONTENT_LENGTH
+    max_concurrent_analyses: int = DEFAULT_MAX_CONCURRENT_ANALYSES
     # Optional. Never shown in repr, logs, or error messages (docs/THREAT_MODEL.md, T-30).
     github_token: str | None = field(default=None, repr=False)
 
@@ -54,6 +57,11 @@ class Config:
         if self.log_level not in LOG_LEVELS:
             allowed = ", ".join(sorted(LOG_LEVELS))
             raise ConfigError(f"DEPWATCH_LOG_LEVEL must be one of: {allowed}")
+        if not 1 <= self.max_concurrent_analyses <= MAX_CONCURRENT_ANALYSES_LIMIT:
+            raise ConfigError(
+                "DEPWATCH_MAX_CONCURRENT_ANALYSES must be between 1 and "
+                f"{MAX_CONCURRENT_ANALYSES_LIMIT}"
+            )
         if not 0 < self.max_content_length <= MAX_ALLOWED_CONTENT_LENGTH:
             raise ConfigError(
                 "DEPWATCH_MAX_CONTENT_LENGTH must be between 1 and "
@@ -71,6 +79,9 @@ class Config:
             log_level=_read(source, "DEPWATCH_LOG_LEVEL", "INFO").upper(),
             max_content_length=_read_int(
                 source, "DEPWATCH_MAX_CONTENT_LENGTH", DEFAULT_MAX_CONTENT_LENGTH
+            ),
+            max_concurrent_analyses=_read_int(
+                source, "DEPWATCH_MAX_CONCURRENT_ANALYSES", DEFAULT_MAX_CONCURRENT_ANALYSES
             ),
             github_token=_read(source, "DEPWATCH_GITHUB_TOKEN", "") or None,
         )

@@ -13,6 +13,7 @@ from depwatch.errors import ApiError
 from depwatch.ids import is_analysis_id
 from depwatch.security.urls import MAX_URL_LENGTH
 from depwatch.services.analysis import AnalysisService
+from depwatch.services.capacity import CAPACITY_EXTENSION
 
 GITHUB_EXTENSION = "depwatch.github"
 CLOCK_EXTENSION = "depwatch.clock"
@@ -36,7 +37,9 @@ def create_analysis() -> tuple[Response, int]:
             400, "invalid_repo_url", f"repo_url must be at most {MAX_URL_LENGTH} characters."
         )
 
-    record, reused = _service().create(repo_url)
+    # Admission comes after validation, so an invalid request never takes a slot.
+    with current_app.extensions[CAPACITY_EXTENSION].admit():
+        record, reused = _service().create(repo_url)
     record["reused"] = reused
     return jsonify(record), 200
 
