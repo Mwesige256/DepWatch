@@ -1,5 +1,5 @@
 {
-  "_provenance": "SYNTHETIC: constructed from GitHub REST error-message conventions, NOT recorded from api.github.com. Replace with a recorded response before relying on it. Trimmed to two entries; the real response lists up to 100,000 entries.",
+  "_provenance": "SYNTHETIC: hand-constructed from remembered GitHub REST response shapes. NOT recorded from api.github.com and NOT checked against GitHub's current documentation in this repository. Treat as a placeholder for the upstream behaviour, not evidence of it. Replace with a recorded response before relying on it. Trimmed to two entries; the real response lists up to 100,000 entries.",
   "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
   "url": "https://api.github.com/repos/example/example/git/trees/4b825dc642cb6eb9a060e54bf8d69288fbee4904",
   "truncated": true,
