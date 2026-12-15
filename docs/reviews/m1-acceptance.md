@@ -73,8 +73,8 @@ Open in `f41a925`. None is a code defect that changes behaviour, except where no
 
 | ID | Severity | Defect | Evidence | Required action |
 |---|---|---|---|---|
-| D-1 | High (for doc accuracy) | `docs/ARCHITECTURE.md` section 6.1 says "A single same-host redirect ... is followed explicitly." The code does not follow it, and `docs/API.md` section 3.1.2 says it is not followed in M1. | `grep "followed explicitly" docs/ARCHITECTURE.md` | Correct section 6.1 before merging PR #8. |
-| D-2 | Medium (roadmap acceptance) | The M1 acceptance criterion requires "recorded fixtures for the GitHub client, sanitized from public responses." Three of ten cases are recorded. Seven are synthetic. | `tests/fixtures/github/README.md` | Either record the remaining cases (needs attached repositories or user-provided captures) or record an explicit waiver in the roadmap. The roadmap completion rule means M1 is not complete until one of these happens. |
+| D-1 | High (for doc accuracy) | `docs/ARCHITECTURE.md` section 6.1 says "A single same-host redirect ... is followed explicitly." The code does not follow it, and `docs/API.md` section 3.1.2 says it is not followed in M1. | `grep "followed explicitly" docs/ARCHITECTURE.md` | Correct section 6.1 before merging PR #8. **Status (planning branch): FIXED on `feature/m1-github-analysis` in `8ddf3d9`; verify in review.** |
+| D-2 | Medium (roadmap acceptance) | The M1 acceptance criterion requires "recorded fixtures for the GitHub client, sanitized from public responses." Three of ten cases are recorded. Seven are synthetic. | `tests/fixtures/github/README.md` | Either record the remaining cases (needs attached repositories or user-provided captures) or record an explicit waiver in the roadmap. The roadmap completion rule means M1 is not complete until one of these happens. **Status: waiver PROPOSED in `docs/reviews/m1-fixture-waiver.md`; REQUIRES HUMAN APPROVAL. Not accepted.** |
 | D-3 | Low | `docs/DATABASE_SCHEMA.md` says the `analyses` indexes are for M6. The code creates `ix_analyses_repository_created` and `ix_analyses_status` in M1. | `sqlite_master` dump | Note the change in the schema doc, or defer the indexes. |
 | D-4 | Low | The 1 MiB commit response limit and the `invalid_repo_url` code for over-length input are documented in `docs/API.md` but are not in the roadmap decisions table. | `docs/ROADMAP.md` decisions | Add a roadmap decision line when the human approves them. |
 | D-5 | Low | The cache byte limit counts `payload_json` only, not keys, ETags or row overhead. | `cache.py` | Document as "payload bytes" (done in `DATABASE_SCHEMA.md`). Consider a row-overhead constant later. |
@@ -130,7 +130,7 @@ These are documented and were accepted for M1 in the approved decisions or in th
 | Tables and endpoints | Met. Schema matches the doc. |
 | Truncated tree produces `incomplete` | Met (tests). |
 | SSRF rejection tests | Met (tests). |
-| Recorded, sanitized fixtures | **Not met.** Three of ten cases recorded (D-2). |
+| Recorded, sanitized fixtures | **Not met.** Three of ten cases recorded (D-2). Waiver proposed, not approved. |
 | No code from the analyzed repository executed | Met by design. Nothing in `src/` executes repository content. |
 | CI passes on 3.11, 3.12, 3.13 | Met on `f41a925` (run `49384256776`). |
 

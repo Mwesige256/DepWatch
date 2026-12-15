@@ -58,11 +58,11 @@ PR-B, PR-C and PR-E are independent and can be reviewed in parallel.
 - **Objective.** Add the migration guard (D2), the `pipeline_version` column (B-3), and the `manifests` and `dependencies` tables with the proposed columns (design section 6), without any parser.
 - **Files.** `src/depwatch/models/manifest.py` (new); `src/depwatch/models/dependency.py` (new); `src/depwatch/models/schema_meta.py` (new); `src/depwatch/models/__init__.py`; `src/depwatch/models/analysis.py` (`pipeline_version`, reuse index including it); `src/depwatch/database.py` (version check at startup); `docs/DATABASE_SCHEMA.md`.
 - **Dependencies.** PR-0.
-- **Acceptance.** A fresh database is created at schema version 2. An M1 database (version 1, or no `schema_meta` table but an `analyses` table) makes startup fail with a message naming `docs/DATABASE_SCHEMA.md` section 7 (upgrade script). The upgrade script, run on a copy of an M1 database, adds the columns, sets existing analyses to `pipeline_version = 'm1'`, and records version 2. `analyses.pipeline_version` is `NOT NULL` after the upgrade. Partial unique index on `(repository_id, commit_sha, pipeline_version)` for stored statuses.
+- **Acceptance.** A fresh database is created at schema version 2. An M1 database (version 1, or no `schema_meta` table but an `analyses` table) makes startup fail with a message naming `docs/DATABASE_SCHEMA.md` section 7 (upgrade script). The migration runner, run on a copy of an M1 database, adds the columns, sets existing analyses to `pipeline_version = 'm1'`, and records version 2. `analyses.pipeline_version` is `NOT NULL` after the upgrade. Partial unique index on `(repository_id, commit_sha, pipeline_version)` for stored statuses.
 - **Unit tests.** Model constraints (CHECK, unique, NOT NULL); the `lock_path` coalesced unique index (D12) rejects a duplicate npm lockfile entry for the same name, scope, and path.
-- **Integration tests.** Create a real M1 database with the M1 code (from `f41a925`) in a fixture; run the upgrade script; assert the new version starts and reads old analyses.
+- **Integration tests.** Create a real M1 database with the M1 code (from `f41a925`) in a fixture; run the migration runner; assert the new version starts and reads old analyses.
 - **Security tests.** Startup refuses an unknown or future version rather than running against it.
-- **Risks.** The upgrade script is manual. Operators with M1 databases must run it. Low risk at this stage (no production users are recorded in the docs).
+- **Risks.** Operators with M1 databases are migrated at startup; a backup is written first and kept if a migration fails. Low risk at this stage (no production users are recorded in the docs).
 - **Rollback.** Revert the commit. The new tables are additive; a database upgraded to version 2 would need the script reversed (drop the added columns and tables by hand). The rollback script is part of this PR.
 
 ### PR-B: npm parsers
@@ -92,7 +92,7 @@ PR-B, PR-C and PR-E are independent and can be reviewed in parallel.
 ### PR-E: Discovery, blob fetch, and budget
 
 - **Objective.** Select root manifests from the tree (design 4.2), fetch blobs with the size and SHA checks (4.4), and apply the D1 budget and the D4 wall-clock limit.
-- **Files.** `src/depwatch/integrations/github.py` (`get_blob(owner, name, sha, budget)`, cached as `github:blob:{sha}`); `src/depwatch/services/discovery.py` (new, pure selection over tree entries); `src/depwatch/security/outbound.py` (`MAX_REQUESTS_PER_ANALYSIS` 10 → 25 per D1; a `Deadline` helper for D4); `tests/test_discovery.py`; `tests/test_blob_fetch.py`; `tests/fixtures/github/captured/blob_depwatch_pyproject.json` (recorded; the content field is not needed; verify and sanitize before commit).
+- **Files.** `src/depwatch/integrations/github.py` (`get_blob(owner, name, sha, budget)`, cached as `github:blob:{sha}`); `src/depwatch/services/discovery.py` (new, pure selection over tree entries); `src/depwatch/security/outbound.py` (`MAX_REQUESTS_PER_ANALYSIS` 10 → 39 per D1 (counts attempts); a `Deadline` helper for D4); `tests/test_discovery.py`; `tests/test_blob_fetch.py`; `tests/fixtures/github/captured/blob_depwatch_pyproject.json` (recorded; the content field is not needed; verify and sanitize before commit).
 - **Dependencies.** PR-A (for the blob cache key convention only). Independent of parsers.
 - **Acceptance.** Symlink (`120000`) and submodule (`160000`) entries are never selected. Only exact root names selected. Ten-manifest limit applied in path order (D10). Truncated tree marks discovery `incomplete`. Blob SHA validated as 40 or 64 lowercase hex. Declared size over 1 MiB makes no request. Decoded length and `sha` checked. The deadline stops new requests and marks the rest `unavailable`. Blob cache entries are immutable and stored under the existing byte limits.
 - **Unit tests.** Discovery: each root name; nested names; case variants (`Package.json`); symlink with a manifest name; submodule; truncated flag; limit of 10 with order; empty tree.
@@ -192,7 +192,7 @@ These gates are recommended. Each one has a cost. Gates G-1 to G-4 already exist
 | PR | Rollback | Data effect |
 |---|---|---|
 | PR-0 | Revert doc commit | None |
-| PR-A | Revert; run the reverse upgrade script on any upgraded copy | Added columns and tables. Reverse script is part of the PR. |
+| PR-A | Revert; restore the pre-migration backup on any upgraded copy | Added columns and tables. Reverse script is part of the PR. |
 | PR-B, PR-C | Revert | None (no runtime wiring) |
 | PR-E | Revert; budget returns to 10 | None (not wired) |
 | PR-F | Revert | M2 rows remain, ignored by M1 code. State this in the PR. |
@@ -207,8 +207,8 @@ These gates are recommended. Each one has a cost. Gates G-1 to G-4 already exist
 Answer before PR-A starts. The full decision list with options is in `docs/roadmap/m2-design.md` section 17. The items that gate PR-A are:
 
 - [ ] **PR-0 gate.** D-1 fixed (ARCHITECTURE section 6.1). D-2 either resolved by captures or waived in writing.
-- [ ] **D1.** Budget 25, manifest limit 10 enforced before blob requests.
-- [ ] **D2.** Schema version guard and a documented manual upgrade script.
+- [ ] **D1.** Budget 39 attempts, manifest limit 10 enforced before blob requests.
+- [ ] **D2.** Versioned migration runner with pre-migration backup and index drop (no manual script).
 - [ ] **D5.** M2a and M2b split.
 - [ ] **D12.** Uniqueness fix with `lock_path`.
 - [ ] **B-1.** Real npm and requirements fixtures: attach repositories with `add_repo`, provide files, or accept labelled synthetic fixtures for PR-B and PR-C.

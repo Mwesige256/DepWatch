@@ -175,7 +175,7 @@ The M1 budget of 10 cannot cover 3 core requests plus up to 10 blob fetches.
 
 | Option | Description | Trade-off |
 |---|---|---|
-| A (recommended) | Core 3, plus up to 10 blobs, with headroom for retries. Set the budget to 25. Keep the manifest limit at 10 and enforce it before any blob request. | Worst case is 25 requests, and a worst-case analysis takes longer (section 10). |
+| A (recommended) | Core 3, plus up to 10 blobs, with headroom for retries. Set the budget to 39 (corrected from 25; see `m2-decision-register.md` D1). Keep the manifest limit at 10 and enforce it before any blob request. | Worst case is 39 attempts (core 3 × 3, plus 10 blobs × 3), and a worst-case analysis takes longer (section 10). |
 | B | Keep the budget at 10. Limit manifests to 7. | Changes a user-visible limit in `MANIFESTS.md`. Real projects may have more than 7 root manifests (rare). |
 | C | Fetch manifests in a single request. | Not available: the GitHub REST API has no multi-blob endpoint. |
 
@@ -293,7 +293,7 @@ Reuse keys on `(repository_id, commit_sha, pipeline_version)`. The partial uniqu
 
 | Option | Description | Trade-off |
 |---|---|---|
-| A (recommended) | Add a `schema_meta` table with one row `schema_version`. On startup, if the stored version is lower than the code's, fail with a clear message naming the manual step. Provide one documented SQL script per version bump. | Simple. Requires operators to run the script. There are no known production databases yet. |
+| A (superseded) | Add a `schema_meta` table and a manual SQL script per version bump. | Superseded by D2 in `m2-decision-register.md`: a versioned additive migration runner with a pre-migration backup, validated on a copy of an M1 database. |
 | B | Introduce Alembic now. | Larger than M2 needs. ROADMAP defers it to M6. |
 | C | Drop and recreate on mismatch. | Destroys data. Not acceptable once analyses are stored. |
 
@@ -459,8 +459,8 @@ M2 is complete when all of the following are true:
 
 Each item needs an explicit answer before M2 implementation starts.
 
-- [ ] **D1.** Raise the per-analysis GitHub request budget to 25 (option A), with the manifest limit of 10 enforced before any blob request.
-- [ ] **D2.** Schema versioning with `schema_meta` and a documented manual upgrade script (option A).
+- [ ] **D1.** Raise the per-analysis GitHub request budget to 39 attempts (corrected; decision register D1), with the manifest limit of 10 enforced before any blob request.
+- [ ] **D2.** Versioned additive migration runner with `schema_migrations` and a pre-migration backup (`m2-decision-register.md` D2). Replaces the manual script.
 - [ ] **D3.** PEP 508 parsing with the `packaging` library, or an own strict subset.
 - [ ] **D4.** A wall-clock limit for the manifest phase (proposed 30 s), or accept longer requests until M6.
 - [ ] **D5.** Split M2 into M2a (npm and Python declared specs, `package-lock.json`) and M2b (`uv.lock`, `poetry.lock`).
