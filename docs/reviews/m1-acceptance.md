@@ -73,8 +73,8 @@ Open in `f41a925`. None is a code defect that changes behaviour, except where no
 
 | ID | Severity | Defect | Evidence | Required action |
 |---|---|---|---|---|
-| D-1 | High (for doc accuracy) | `docs/ARCHITECTURE.md` section 6.1 says "A single same-host redirect ... is followed explicitly." The code does not follow it, and `docs/API.md` section 3.1.2 says it is not followed in M1. | `grep "followed explicitly" docs/ARCHITECTURE.md` | Correct section 6.1 before merging PR #8. **Status (planning branch): FIXED on `feature/m1-github-analysis` in `8ddf3d9`; verify in review.** |
-| D-2 | Medium (roadmap acceptance) | The M1 acceptance criterion requires "recorded fixtures for the GitHub client, sanitized from public responses." Three of ten cases are recorded. Seven are synthetic. | `tests/fixtures/github/README.md` | Either record the remaining cases (needs attached repositories or user-provided captures) or record an explicit waiver in the roadmap. The roadmap completion rule means M1 is not complete until one of these happens. **Status: waiver PROPOSED in `docs/reviews/m1-fixture-waiver.md`; REQUIRES HUMAN APPROVAL. Not accepted.** |
+| D-1 | High (for doc accuracy) | `docs/ARCHITECTURE.md` section 6.1 says "A single same-host redirect ... is followed explicitly." The code does not follow it, and `docs/API.md` section 3.1.2 says it is not followed in M1. | `grep "followed explicitly" docs/ARCHITECTURE.md` | Correct section 6.1 before merging PR #8. **Status: FIXED (`8ddf3d9`), verified in review on 2026-12-15.** |
+| D-2 | Medium (roadmap acceptance) | The M1 acceptance criterion requires "recorded fixtures for the GitHub client, sanitized from public responses." Three of ten cases are recorded. Seven are synthetic. | `tests/fixtures/github/README.md` | Either record the remaining cases (needs attached repositories or user-provided captures) or record an explicit waiver in the roadmap. The roadmap completion rule means M1 is not complete until one of these happens. **Status: waiver APPROVED by the project owner on 2026-12-15 (`docs/reviews/m1-fixture-waiver.md`).** |
 | D-3 | Low | `docs/DATABASE_SCHEMA.md` says the `analyses` indexes are for M6. The code creates `ix_analyses_repository_created` and `ix_analyses_status` in M1. | `sqlite_master` dump | Note the change in the schema doc, or defer the indexes. |
 | D-4 | Low | The 1 MiB commit response limit and the `invalid_repo_url` code for over-length input are documented in `docs/API.md` but are not in the roadmap decisions table. | `docs/ROADMAP.md` decisions | Add a roadmap decision line when the human approves them. |
 | D-5 | Low | The cache byte limit counts `payload_json` only, not keys, ETags or row overhead. | `cache.py` | Document as "payload bytes" (done in `DATABASE_SCHEMA.md`). Consider a row-overhead constant later. |
@@ -130,9 +130,78 @@ These are documented and were accepted for M1 in the approved decisions or in th
 | Tables and endpoints | Met. Schema matches the doc. |
 | Truncated tree produces `incomplete` | Met (tests). |
 | SSRF rejection tests | Met (tests). |
-| Recorded, sanitized fixtures | **Not met.** Three of ten cases recorded (D-2). Waiver proposed, not approved. |
+| Recorded, sanitized fixtures | **Met by approved waiver.** Three of ten cases recorded; seven labelled synthetic (D-2). The synthetic cases are not evidence of upstream behaviour. |
 | No code from the analyzed repository executed | Met by design. Nothing in `src/` executes repository content. |
 | CI passes on 3.11, 3.12, 3.13 | Met on `f41a925` (run `49384256776`). |
 
-**Verdict:** M1 is substantially complete. The roadmap's own completion rule is not yet met because of D-2 and the unfixed D-1. D-1 is a documentation fix and should be made before merge. D-2 requires either captures or a documented waiver. Neither affects M2 design.
+**Verdict (2026-12-15):** see section 9. The fixture criterion is met by the approved waiver. D-1 and N-1 are fixed. A new defect found in this review (D-8) is fixed. M1 is ready for human review. It is not merge-ready until the live smoke test in section 9 is run and a human approves the change.
 
+
+
+## 9. Status update, 2026-12-15
+
+### 9.1 Changes on `feature/m1-github-analysis` (PR #8)
+
+| Commit | Change |
+|---|---|
+| `15171dd` | Header fix (D-8); per-attempt cap (N-1); admission control (N-4); tests; docs |
+
+### 9.2 New defect found in this review (D-8, fixed)
+
+| Field | Detail |
+|---|---|
+| Severity | **High.** Every GitHub request that carried headers failed before it reached GitHub. |
+| Cause | `_request` called `connection.request("GET", path, dict(headers))`. The third positional argument of `http.client` is the body, so headers were sent as a body. |
+| Why CI passed | The test fake accepted headers in that position, so the defect was hidden. Live use was never exercised. |
+| Fix | Headers are passed by keyword. Loopback tests now use a real `http.client` connection and check that each request is well formed. |
+| Recommendation | Treat the earlier "CI green" for PR #8 as not evidence of live behaviour. Run the live smoke test in 9.5 before merge. |
+
+### 9.3 N-1: total cap per network attempt (fixed)
+
+- The read timeout applied per socket operation, so a slow drip kept an attempt open for as long as the server kept sending (F-4).
+- The fix caps each attempt at 13 s from the start of connecting until the body is read. A monotonic timer aborts the socket when the cap is reached. The timer duplicates each socket descriptor, because `ssl` takes over the original descriptor during the TLS wrap. Without the duplicate, a stalled handshake cannot be interrupted.
+- Body reads use `read1`, so a trickling body is checked after every chunk.
+- Each attempt closes its connection and cancels its timer, including on failure.
+- Tests use real loopback sockets: trickled body, trickled headers, a stall before any response, a stall mid-body, a stalled TLS handshake, cleanup of the connection and the timer, a fast response, and retry bounds. Stability was checked over five runs.
+- Limit: the cap is checked by a timer, so a response that finishes at the cap may still be accepted. This is intended.
+
+### 9.4 N-4: admission control (implemented)
+
+| Aspect | Specification |
+|---|---|
+| Scope | `POST /api/v1/analyses` only. `GET` is not limited. |
+| Limit | `DEPWATCH_MAX_CONCURRENT_ANALYSES`, default 4, range 1 to 64, per process. |
+| Check | Non-blocking, after body validation, so an invalid request takes no slot. |
+| Refusal | `503 analysis_capacity`, `Retry-After: 1`, message does not echo the request. |
+| Persistence | None. No database write and no GitHub request for a refused request. |
+| Recovery | The slot is released in a `finally` block, including after a failed admitted request. Tests confirm recovery. |
+| Retry | The server does not retry. The client may retry after the `Retry-After` interval. |
+| Tests | 11 tests: saturation, no side effects, failure release, recovery, concurrent holders, GET not limited, invalid requests take no slot, 30 threads never exceed the limit, range checks. |
+| Open point | Four slots can each be held for about 2 minutes in M1, so the limit protects the server but does not provide throughput. The default of 4 needs owner confirmation. |
+
+### 9.5 Verification
+
+| Check | Result |
+|---|---|
+| `ruff check`, `ruff format --check` | Pass |
+| Test suite, Python 3.11, 3.12, 3.13 | 265 passed on each version |
+| CI on `15171dd` | Success: Action pinning, Python 3.11, 3.12, 3.13 |
+| Live request via the app's default client | **Partly verified.** Metadata request reached GitHub over TLS with headers. Later requests were rate-limited by the sandbox's shared egress IP (`x-ratelimit-remaining: 0`). The classification as `github_rate_limited` is correct. A complete analysis was **not** obtained. |
+| Live smoke test still required | Yes. Run `POST /api/v1/analyses` for a public repository from an IP with quota, or with `DEPWATCH_GITHUB_TOKEN`, and confirm `200` with `status: complete` (or `incomplete`) and a non-empty coverage record. Human action. |
+
+### 9.6 Remaining risks in M1
+
+1. The live smoke test in 9.5 has not been completed.
+2. The per-process admission limit does not limit multi-process deployments.
+3. A full M1 analysis can take up to about 2 minutes and 1 second. Clients must allow for this.
+4. No end-to-end deadline exists in M1. The per-attempt cap bounds each request, not the whole analysis.
+5. Synthetic fixtures describe upstream behaviour that has not been verified (see the fixture README, section 4).
+6. Branch protection is not enabled on `main`, so CI is not enforced before a merge (F-9, N-7).
+
+### 9.7 Merge readiness
+
+**Not merge-ready yet.** The code is ready for human review. Merge should wait for:
+
+1. the live smoke test in 9.5, with the result recorded in this document;
+2. a human review of the change, including the new admission control and the timer;
+3. branch protection enabled on `main` (owner action, see `docs/reviews/branch-protection-owner-steps.md`).

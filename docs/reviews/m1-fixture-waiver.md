@@ -1,6 +1,6 @@
 # M1 Fixture Acceptance Waiver (PROPOSED)
 
-**Status:** PROPOSED. **REQUIRES HUMAN APPROVAL.** Not in force until a named approver records approval in `docs/ROADMAP.md`.
+**Status:** APPROVED by the project owner on 2026-12-15, with the conditions in section 3. Recorded in `docs/ROADMAP.md` (2026-12-15 entry).
 
 ## 1. The criterion
 
@@ -51,5 +51,5 @@ A waiver would accept M1 as complete with **three recorded and seven labelled sy
 
 | Item | Decision | Approver | Date |
 |---|---|---|---|
-| Accept M1 fixture waiver (3 recorded + 7 synthetic) | PENDING | | |
-| Conditions in section 3 | PENDING | | |
+| Accept M1 fixture waiver (3 recorded + 7 synthetic) | APPROVED | Project owner (in session) | 2026-12-15 |
+| Conditions in section 3 | APPROVED as written; the conditions in section 6 are for M2 | Project owner (in session) | 2026-12-15 |

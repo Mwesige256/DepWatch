@@ -1,6 +1,6 @@
 # M2 Decision Register
 
-**Status:** Proposal. Nothing here is approved. No M2 implementation may start until the decisions marked **Blocks implementation** are approved, and the approver's name and date are recorded in `docs/ROADMAP.md`.
+**Status:** Sections 2 and 5 are the proposals as written on 2026-12-14. **Section 6 records the owner's decisions of 2026-12-15, which supersede the proposals where they differ.** No M2 implementation may start until the decisions marked **Blocks implementation** are approved, and the approver's name and date are recorded in `docs/ROADMAP.md`.
 
 **Labels used in this document**
 
@@ -312,3 +312,133 @@ D7.
 | PR-F (wiring, persistence) | D8, D13, D17, N-2, N-6 |
 | PR-G (API) | D9 (response), D14, D15, D16 |
 | Every merge | N-7 |
+
+
+---
+
+## 6. Owner decisions and status (2026-12-15)
+
+This section supersedes the proposals in sections 2 to 5 where they differ. Nothing here starts M2 implementation. M2 implementation waits for explicit authorization.
+
+### 6.1 Status of every decision
+
+| ID | Decision | Status | Summary |
+|---|---|---|---|
+| D1 | GitHub budget | **APPROVED for M2** (39). M1 unchanged at 10 | See 6.2 |
+| D2 | Migration | **APPROVED design**; implementation waits for M2 authorization | See 6.3 |
+| D3 | PEP 508 library (`packaging`) | **CONDITIONAL.** Verified items recorded; advisory check open | See 6.4 |
+| D4 | End-to-end latency | **RECONCILED.** 60 s proposal; needs approval of the value | See 6.5 |
+| D5 | M2a/M2b split | PROPOSED; not decided in this review | Needs approval |
+| D6 | Poetry-only projects | PROPOSED; not decided in this review | Needs approval |
+| D7 | Nested manifests | PROPOSED; not decided in this review | Needs approval |
+| D8 | Lockfile entries | PROPOSED; not decided in this review | Needs approval |
+| D9 | M3/M4 fields | PROPOSED; not decided in this review | Needs approval |
+| D10 | Manifest limit order | PROPOSED; not decided in this review | Needs approval |
+| D11 | `unavailable` status | PROPOSED; not decided in this review | Needs approval |
+| D12 | Duplicate identity | PROPOSED; not decided in this review | Needs approval |
+| D13 | Confidence values | PROPOSED; not decided in this review | Needs approval |
+| D14 | Coverage statuses | PROPOSED; not decided in this review | Needs approval |
+| D15 | Unsupported filters return 400 | PROPOSED; not decided in this review | Needs approval |
+| D16 | Dependencies cursor | PROPOSED; not decided in this review | Needs approval |
+| D17 | Failure handling | PROPOSED; not decided in this review | Needs approval |
+| N-1 | Total attempt cap | **IMPLEMENTED in M1** (`15171dd`), approved | See 6.6 |
+| N-2 | Lockfile satisfaction | PROPOSED: label ranges `medium`. Not decided | Needs approval |
+| N-3 | Backup file mode | PROPOSED with D2 | Approve with D2 |
+| N-4 | Admission control | **IMPLEMENTED in M1** (`15171dd`), approved | See 6.7 |
+| N-5 | Identity columns | PROPOSED with D12 | Needs approval |
+| N-6 | Golden-output test | PROPOSED | Needs approval |
+| N-7 | Branch protection | **NOT ENABLED** (verified 2026-12-15). Owner action | See 6.8 |
+
+Items marked "not decided" were not part of the owner's message of 2026-12-15. They keep their proposal status and are not approved.
+
+### 6.2 D1: GitHub network-attempt budget
+
+- **Approved:** 39 network attempts maximum per analysis, for M2.
+- **Logical request versus attempt.** A logical request is one planned GET, such as "fetch the tree". An attempt is one network send. A logical request can need up to three attempts, because of retries. The budget counts attempts, not logical requests.
+- **Calculation.** M1 makes three logical requests (metadata, head commit, tree), with at most three attempts each, so at most 9 attempts. M2 adds up to 10 manifest blobs, with at most three attempts each, so 3 × 3 + 10 × 3 = 39.
+- **M1 limit stays at 10.** The M1 contract says 10. M1 needs at most 9, so 10 is sufficient, and the M1 code is unchanged. The approved 39 takes effect in M2 PR-E. This interpretation should be confirmed by the owner.
+- **No path can exceed the budget.** Every network send goes through `OutboundClient.get`. Its retry loop calls `RequestBudget.consume()` before each send, so every attempt, including retries, is counted. Redirects are never followed: a 3xx is returned to the caller and is not sent again. A redirect therefore adds no attempts. Tests check that the budget stops the loop.
+- **Exhaustion.** When the budget is exhausted, the request fails with `503 github_request_budget_exceeded`. Nothing is stored for the failed request.
+
+### 6.3 D2: versioned additive migration runner
+
+Approved as designed in section 2 (D2), with these owner requirements:
+
+| Requirement | How it is met |
+|---|---|
+| Backup before migration | The database is copied with the SQLite backup API before any migration runs. The copy is `0600`. Startup stops if the backup fails. |
+| Version tracking | `schema_migrations(version, name, applied_at)`. One row per applied migration. |
+| Transactional where supported | Each migration runs in one `BEGIN IMMEDIATE` transaction. SQLite supports transactional DDL, including `ALTER TABLE ADD COLUMN`, `CREATE INDEX` and `DROP INDEX`, so the migration commits or rolls back as a whole. The test in PR-A must confirm this. |
+| Failure recovery | On failure, the transaction rolls back and the version is not recorded. The backup remains in place. Recovery is to restore the backup over the database file, with the service stopped. This is documented as an operator step. |
+| Repeat-safe | Migrations already in `schema_migrations` are skipped. A second run is a no-op. The PR-A test runs the migration twice. |
+| Test against an M1 copy | The migration was run on a copy of an M1 database in the scratch experiment (F-5 to F-7). PR-A adds this as a permanent test. |
+
+**Index removal and replacement.**
+
+- **Removed:** `ux_analyses_repository_commit_stored`, a unique index on `(repository_id, commit_sha)` for stored statuses. It blocks a second analysis of one commit, so it must be removed.
+- **Added:** `ux_analyses_pipeline_stored`, a unique index on `(repository_id, commit_sha, pipeline_version)` for stored statuses.
+- **Consequence:** an M1 analysis (`pipeline_version = 'm1'`) and an M2 analysis of the same commit can coexist. Two analyses of the same commit and the same pipeline are still rejected.
+- **Column:** `analyses.pipeline_version TEXT NOT NULL DEFAULT 'm1'`. Existing rows are backfilled to `'m1'`.
+
+### 6.4 D3: parsing library, conditional approval
+
+The owner's condition is that the library is verified before it is added. Adding it is M2 PR-C.
+
+| Check | Result | Status |
+|---|---|---|
+| Version and release date | `packaging` 26.4, released 2026-11-23 (PyPI) | VERIFIED |
+| License | `Apache-2.0 OR BSD-2-Clause` (installed package metadata). The PyPI `license` field is empty, so the classifier is not the source | VERIFIED from installed metadata |
+| Supported Python | `Requires-Python >=3.10`. DepWatch requires 3.11 or later | VERIFIED |
+| Runtime dependencies | None (`requires: None`) | VERIFIED |
+| Maintenance | Released three weeks before this review. The project is maintained by PyPA. The PyPA attribution is from the project's URLs and general knowledge, not a separate check | Recent release VERIFIED; PyPA maintenance UNVERIFIED in detail |
+| Known advisories | **Not verified.** The OSV host is blocked by this session's network policy. The GitHub advisory endpoint is not available to this session | **UNRESOLVED. HUMAN ACTION** |
+| Dependency footprint | One package, no transitive dependencies, already installed in the development environment through pytest | VERIFIED |
+
+**Decision.** Conditional approval. Before PR-C merges, the owner or a maintainer must run an advisory check (for example `pip-audit` or the PyPI project page) and record the result in this section. PR-C must also pin `packaging` in `uv.lock` with a lower bound.
+
+### 6.5 D4: end-to-end deadline, reconciled
+
+**The earlier numbers were wrong.** The design said a 60 s deadline with a 75 s worst case. The 75 s figure assumed a per-attempt time that the code did not bound. That assumption is now false: per-attempt time is capped at 13 s (N-1). The earlier numbers are withdrawn.
+
+**Current bounds (verified in code, M1):**
+
+| Level | Bound |
+|---|---|
+| One attempt | 13 s total |
+| One logical request | 3 × 13 s + 1.5 s backoff = 40.5 s |
+| M1 analysis, three core requests in sequence | 3 × 40.5 s = 121.5 s, about 2 minutes 1 second, before local storage |
+
+**Proposal for M2 (needs approval of the value).**
+
+1. An analysis deadline of **60 s** covers the whole GitHub phase, measured on the monotonic clock from the start of the request.
+2. Each attempt's cap becomes `min(13 s, remaining)`. Backoff is clamped to the remaining time. No attempt starts when the remaining time is zero or less.
+3. If the deadline passes during the core lookups, the request fails with `504 github_timeout` and nothing is stored (consistent with D17).
+4. If it passes during blob fetches, the analysis is stored as `partial` (D17).
+5. Local storage is outside the deadline. It is bounded by the SQLite busy timeout (5 s per statement), and PR-F measures it.
+
+**Result.** The GitHub phase is bounded by 60 s plus scheduling slack. The 60 s value is an upper bound, not an estimate. The end-to-end time is 60 s plus the local storage bound. These numbers do not contradict each other.
+
+**M1 status.** M1 has no analysis-level deadline. Its bound is the per-attempt cap and the 121.5 s worst case in the table above. Documents must not claim an analysis deadline in M1. The M1 docs already say this.
+
+### 6.6 N-1: per-attempt total cap (implemented in M1)
+
+Detailed in `docs/reviews/m1-acceptance.md`, section 9.3. Summary: a 13 s total cap per attempt, enforced by a monotonic timer that aborts the socket, covering connect, TLS handshake, headers and body. The cap is a hard limit on attempt time, not a claim about the whole request.
+
+### 6.7 N-4: admission control (implemented in M1)
+
+| Aspect | Specification |
+|---|---|
+| Status code and code | `503` with `analysis_capacity` |
+| Retry behavior | The server does not retry. `Retry-After: 1`. The client may retry |
+| Admission | Non-blocking, per process, after body validation |
+| Default and range | 4, range 1 to 64, set by `DEPWATCH_MAX_CONCURRENT_ANALYSES` |
+| Persistence of rejected work | **None.** No database write and no GitHub request |
+| Recovery | The slot is released in a `finally` block, so a failed analysis frees its slot |
+| Tests | 11 tests, including saturation, recovery, release after failure, and a 30-thread check that the limit holds |
+| Open point | The default of 4 needs owner confirmation. Multi-process deployments multiply the limit |
+
+### 6.8 N-7: branch protection (not enabled)
+
+- **Verified 2026-12-15:** `main` is not protected (`branches/main/protection` returns 404), and there are no rulesets.
+- **Owner steps:** see `docs/reviews/branch-protection-owner-steps.md`.
+- **This session cannot change repository settings.** Nothing here claims protection is enabled.

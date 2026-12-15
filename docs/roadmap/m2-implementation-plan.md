@@ -157,7 +157,7 @@ These gates are recommended. Each one has a cost. Gates G-1 to G-4 already exist
 |---|---|---|---|---|
 | G-1 | pytest on Python 3.11, 3.12, 3.13 | Exists (CI matrix). | Already paid. | Roadmap requirement. |
 | G-2 | Ruff lint and format | Exists. | Already paid. | Roadmap requirement. |
-| G-3 | CI must pass before merge; branch protection on `main` | Not verified in this review. The repository settings were not inspected. | Free | Roadmap requires CI success. **Verify** the branch protection rule. |
+| G-3 | CI must pass before merge; branch protection on `main` | **Verified 2026-12-15: not enabled** (404, no rulesets). Owner steps: `docs/reviews/branch-protection-owner-steps.md`. | Free | Roadmap requires CI success. Enable the ruleset, then verify with the command in that document. |
 | G-4 | Action pinning to full SHAs | Exists (`pinning` job). | Already paid. | `docs/CI.md`. |
 | G-5 | Static safety check for `src/depwatch/parsers`: no `eval(`, `exec(`, `pickle`, `yaml`, `importlib`, `__import__`, and no path to `setup.py` | New | Small (a grep script, about 30 lines, no dependency) | Design S-M2-6. Cheap and effective. |
 | G-6 | Documentation consistency check: schema columns in `DATABASE_SCHEMA.md`, routes in `API.md`, and decisions in `ROADMAP.md` | New | Small (a Python script reading the models and routes) | Found drift in M1 (D-1, D-3). Would have caught both. |
@@ -218,7 +218,7 @@ Items needed before the PR that uses them:
 - [ ] **D3** (before PR-C): `packaging` or own PEP 508 subset.
 - [ ] **D4** (before PR-E): wall-clock limit value, or accept none.
 - [ ] **D6, D7, D8, D9, D10, D11, D13, D14, D15, D16, D17** (before PR-F and PR-G, as listed in the design).
-- [ ] **G-3** (before any PR merges): confirm branch protection requires CI on `main`. Not verified in this review.
+- [ ] **G-3** (before any PR merges): branch protection requires CI on `main`. **Not enabled as of 2026-12-15** (verified). Owner action required.
 - [ ] **G-7, G-8** (before PR-C if `packaging` is approved; otherwise from M2 start): dependency audit and secret detection.
 
 ---
